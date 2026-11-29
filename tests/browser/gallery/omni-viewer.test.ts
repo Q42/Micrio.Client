@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { get } from '$core/store'
 import { archive } from '$utils/archive'
 import { restoreArchiveXhr, stubArchiveXhr } from '../../fixtures/grid'
@@ -316,6 +316,36 @@ describe('omni — layers', () => {
 		omni.image.state.layer.set(0)
 		expect(omni.image.canvas?.layer).toBe(0)
 		expect(dialOffset(dial)).toBeCloseTo(-90, 3)
+	})
+
+	it('preloads base frames from the active layer when switching layers and rotating', async () => {
+		const omni = await openOmni({ frames: 36, layers: 2 })
+		// Drain initial layer-0 idle preloads before observing layer-1 preloads
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 120)
+		})
+		const requested = new Set<number>()
+		const spy = vi.spyOn(omni.viewer.el._engine, '_getTexture').mockImplementation((_idx, src) => {
+			const match = src ? /\/(\d+)\/\d+\/0[_-]0\./.exec(src) : null
+			if (match) {
+				requested.add(Number(match[1]))
+			}
+		})
+
+		omni.image.state.layer.set(1)
+		omni.omni.goto(3)
+
+		// Layer 1 occupies frames 18..35; every neighbor across layer 1 must be preloaded
+		await waitFor(
+			() => requested.has(18) && requested.has(22) && requested.has(35),
+			2000,
+			'preloaded frames spanning layer 1 (18..35)',
+		)
+		for (const frameIdx of requested) {
+			expect(frameIdx).toBeGreaterThanOrEqual(18)
+			expect(frameIdx).toBeLessThan(36)
+		}
+		spy.mockRestore()
 	})
 
 	it('starts on the omni startIndex', async () => {

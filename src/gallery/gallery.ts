@@ -84,8 +84,8 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 
 		const settings = image.$settings
 		if (settings?.omni) {
-			this.#omni = new OmniUI(micrio, image, this, (c, total, d, getTile, engine, hasArchive) => {
-				this.#preloadRange(c, total, d, getTile, engine, hasArchive)
+			this.#omni = new OmniUI(micrio, image, this, (c, total, d, getTile, engine, hasArchive, dir) => {
+				this.#preloadRange(c, total, d, getTile, engine, hasArchive, dir)
 			})
 			void this.#omni.setup()
 			return

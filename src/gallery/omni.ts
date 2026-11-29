@@ -184,7 +184,10 @@ export class OmniUI {
 		engine.render()
 
 		const hasArchive = Boolean(image.$settings.gallery?.archive)
-		const preloadD = 'requestIdleCallback' in globalThis ? Math.max(36, Math.floor(totalFrames / 8) * 2) : 50
+		const preloadD = Math.min(
+			Math.ceil(pagesPerLayer / 2),
+			'requestIdleCallback' in globalThis ? Math.max(36, Math.floor(pagesPerLayer / 8) * 2) : 50,
+		)
 
 		const preload = (c: number, dir?: 1 | -1) => {
 			// Every frame is rendered from the single SOG; tile thumbnails are dead
@@ -193,14 +196,15 @@ export class OmniUI {
 			if (micrio._engine._sog) {
 				return
 			}
+			const layerOffset = get(image.state.layer) * pagesPerLayer
 			this.#preloadRangeFn(
 				c,
-				totalFrames,
+				pagesPerLayer,
 				preloadD,
-				(idx) =>
-					frames[idx] !== undefined
-						? { baseTileIdx: frames[idx]._baseTileIdx, thumbSrc: frames[idx].thumbSrc }
-						: undefined,
+				(idx) => {
+					const frame = frames[layerOffset + idx]
+					return frame !== undefined ? { baseTileIdx: frame._baseTileIdx, thumbSrc: frame.thumbSrc } : undefined
+				},
 				engine,
 				hasArchive,
 				dir,
@@ -262,6 +266,7 @@ export class OmniUI {
 				// A layer change does not rotate the object, so keep the continuous
 				// rotation (legacy mode keeps it snapped to the active frame).
 				dial?._setProps?.({ currentRotation: this.rotation })
+				preload(this.currentIndex)
 			}),
 		)
 
@@ -327,7 +332,6 @@ export class OmniUI {
 								i18n: title.i18n,
 								action: () => {
 									image.state.layer.set(i)
-									preload(get(image.state.layer) * Math.floor(totalFrames / omniNumLayers))
 								},
 							}))
 							.filter((p) => p.id !== `omni-layer-${currentLayer}`),
