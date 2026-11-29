@@ -403,6 +403,41 @@ describe('SogRenderer — SOG-only lifecycle', () => {
 		expect(scene.events.hook).toHaveBeenCalledTimes(enabled ? 1 : 0)
 		expect(viewers[0]?.resize).toHaveBeenCalledTimes(1)
 	})
+
+	it('uses a dedicated overlay canvas when WebGL already owns the photo canvas', async () => {
+		const scene = makeSogScene({ attrs: { preferSog: '' } })
+		;(scene.webgl as { gl?: unknown }).gl = {}
+		stubFetch(() => binaryResponse())
+		const { calls } = installViewerFactory()
+		const renderer = new SogRenderer(scene.micrio)
+
+		await renderer.start(scene.image)
+
+		const overlay = calls[0]?.canvas
+		expect(overlay).toBeDefined()
+		expect(overlay).not.toBe(scene.photo)
+		expect(overlay?.classList.contains('micrio-sog')).toBe(true)
+		expect(overlay?.style.opacity).toBe('1')
+		expect(scene.photo.style.opacity).toBe('0')
+
+		renderer.dispose()
+		expect(scene.host.querySelector('canvas.micrio-sog')).toBeNull()
+		expect(scene.photo.style.opacity).toBe('')
+	})
+
+	it('resolves SOG URLs from info.tilesId when present', async () => {
+		const scene = makeSogScene({ attrs: { preferSog: '' }, id: 'copyId' })
+		scene.image.$info.tilesId = 'origId'
+		const fetchSpy = stubFetch(() => binaryResponse())
+		installViewerFactory()
+
+		await new SogRenderer(scene.micrio).start(scene.image)
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			'https://data.example/origId/sog/l-1000.sog.bin',
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		)
+	})
 })
 
 describe('SogRenderer — hybrid overlay', () => {

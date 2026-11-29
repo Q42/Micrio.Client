@@ -79,6 +79,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	#settingsUnsub: (() => void) | undefined
 	#dataUnsubs = new Map<MicrioImage, () => void>()
 	#galleryShown: Gallery | undefined
+	#omniImageShown: MicrioImage | undefined
 	#firstInited = false
 	/** The tour the currently shown tour element was built for. @internal */
 	#tourShown: Models.ImageData.VideoTour | Models.ImageData.MarkerTour | undefined
@@ -482,10 +483,12 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			this.#place('grid', grid)
 		}
 
-		if (micrio.gallery !== this.#galleryShown) {
+		const omniImage = $settings?.omni ? micrio.$current : undefined
+		if (micrio.gallery !== this.#galleryShown || omniImage !== this.#omniImageShown) {
 			this.#elements.get('gallery')?.remove()
 			this.#elements.set('gallery', null)
 			this.#galleryShown = micrio.gallery
+			this.#omniImageShown = omniImage
 		}
 
 		this.#show(
