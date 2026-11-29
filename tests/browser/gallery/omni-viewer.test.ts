@@ -141,6 +141,17 @@ describe('omni — setup', () => {
 		image?.omni?.goto(3)
 		expect(image?.canvas?._activeImageIdx).toBe(3)
 	})
+
+	it('defaults v5+ omni objects to instant frame switching and archive mode without settings.gallery', async () => {
+		const omni = await openOmni({ frames: 12 })
+		expect(omni.image.$settings.gallery?.type).toBeUndefined()
+		expect(omni.viewer.el._engine._hasArchive).toBe(true)
+
+		omni.omni.goto(1)
+		await settle(2)
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(0)
+		expect(omni.image.canvas?.images[1]?.opacity).toBe(1)
+	})
 })
 
 describe('omni — rotation', () => {

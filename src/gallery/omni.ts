@@ -183,7 +183,7 @@ export class OmniUI {
 		image.state.omniRotation.set((startIdx / pagesPerLayer) * 360)
 		engine.render()
 
-		const hasArchive = Boolean(image.$settings.gallery?.archive)
+		const hasArchive = Boolean(image.$settings.gallery?.archive) || Number.parseFloat(info.version) >= 5
 		const preloadD = Math.min(
 			Math.ceil(pagesPerLayer / 2),
 			'requestIdleCallback' in globalThis ? Math.max(36, Math.floor(pagesPerLayer / 8) * 2) : 50,

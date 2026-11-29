@@ -498,9 +498,10 @@ export class Engine {
 
 		this.#isGallery = Boolean(this.micrio.gallery) || c._isOmni
 
-		if (settings.gallery?.archive) {
+		const hasArchive = Boolean(settings.gallery?.archive) || (c._isOmni && Number.parseFloat(i.version) >= 5)
+		if (hasArchive) {
 			this._hasArchive = true
-			this._archiveLayerOffset = settings.gallery.archiveLayerOffset ?? 0
+			this._archiveLayerOffset = settings.gallery?.archiveLayerOffset ?? 0
 		}
 		// Both of these are engine-level, so they are set for *every* canvas rather than only
 		// when a bundle opts in: otherwise one v3.x (or `skipBaseLevels`) image downgrades the
@@ -532,7 +533,7 @@ export class Engine {
 		const vid360 = settings._360?.video
 		const is360Video = i.is360 && vid360 && (vid360.src || ('video' in vid360 && vid360.video))
 
-		const gallerySwitch = this.#isGallery && settings.gallery?.type === 'switch'
+		const gallerySwitch = c._isOmni || (this.#isGallery && settings.gallery?.type === 'switch')
 
 		const numOmniLayers = Math.max(1, settings.omni?.layers?.length ?? 1)
 		if (settings.omni) {

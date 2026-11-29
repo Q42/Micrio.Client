@@ -405,8 +405,9 @@ export class MicrioImage {
 		do {
 			this.#dzLevels++
 		} while ((max /= 2) > 1)
-		if (s?.gallery?.archive) {
-			this._levels -= 1 - (s.gallery.archiveLayerOffset ?? 0)
+		const hasArchive = Boolean(s?.gallery?.archive) || (this._isOmni && Number.parseFloat(i.version) >= 5)
+		if (hasArchive) {
+			this._levels -= 1 - (s?.gallery?.archiveLayerOffset ?? 0)
 		}
 		if (!this._noImage) {
 			this.thumbSrc = this._getTileSrc(this._levels, 0, 0)
