@@ -180,6 +180,9 @@ export namespace State {
 		/** Writable store holding the currently displayed layer index (for Omni objects). */
 		readonly layer: Writable<number> = writable(0)
 
+		/** Writable store holding an active live layer comparison (curtain wipe or opacity blend) for multi-layer Omni objects. */
+		readonly layerCompare: Writable<Models.ImageInfo.OmniLayerCompare | undefined> = writable()
+
 		/**
 		 * Continuous omni rotation in degrees, 0 at the first frame.
 		 * Seamless (SOG) mode uses the full value; legacy tile mode snaps it to a frame.

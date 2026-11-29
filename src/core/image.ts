@@ -440,12 +440,20 @@ export class MicrioImage {
 				this.canvas?._setActiveLayer(l)
 				this.#engine.render()
 			})
+			this.state.layerCompare.subscribe((cmp) => {
+				if (!this._placed || !this.#engine.ready) {
+					return
+				}
+				this.canvas?._setLayerCompare(cmp)
+				this.#engine.render()
+			})
 			this._settings.subscribe((next) => {
 				const o = next?.omni
 				const c = this.canvas
 				if (!o || !c) {
 					return
 				}
+				c._layerCrossfade = o.layerMode === 'crossfade'
 				const dist = -(o.distance ?? 0)
 				const fov = o.fieldOfView ?? 0
 				const vAngle = o.verticalAngle ?? 0

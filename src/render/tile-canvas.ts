@@ -1,3 +1,4 @@
+import type { Models } from '$types/models'
 import { View, DrawRect, Viewport } from './shared'
 import type { Engine } from './engine'
 import type { MicrioImage } from '$core/image'
@@ -104,6 +105,13 @@ export class TileCanvas {
 
 	/** Active layer index for multi-layer (omni) content. */
 	layer = 0
+	/** When true, switching between omni layers crossfades smoothly while frame rotation stays instant. @internal */
+	_layerCrossfade = false
+	/** Active live layer comparison (curtain wipe or opacity blend). @internal */
+	_layerCompare: Models.ImageInfo.OmniLayerCompare | undefined
+	/** Outgoing & incoming layer indices during an active layer crossfade. */
+	#layerFadeFrom: number | undefined
+	#layerFadeTo: number | undefined
 
 	/** The MicrioImage that owns this canvas, if placed. Set by Engine. @internal */
 	_micrioImage?: MicrioImage
@@ -483,6 +491,14 @@ export class TileCanvas {
 		// the photograph once the rotation settled on a frame.
 		const sogEngine = m.micrio._engine
 		if (!sogEngine._sog || (sogEngine._sogHybrid && sogEngine._sogSettled)) {
+			const fadeFrom = this.#layerFadeFrom
+			const fadeTo = this.#layerFadeTo
+			let layerFadeDone = fadeFrom !== undefined && fadeTo !== undefined
+			const perLayer = this._omniNumLayers > 1 ? this.images.length / this._omniNumLayers : 0
+			const topFadeIdx =
+				fadeFrom !== undefined && fadeTo !== undefined && perLayer > 0
+					? Math.max(fadeFrom, fadeTo) * perLayer + this._activeImageIdx
+					: -1
 			for (let i = 0; i < this.images.length; i++) {
 				const image = this.images[i]
 				if (!image._shouldRender()) {
@@ -496,13 +512,28 @@ export class TileCanvas {
 					if (image._isVideo && image._isVideoPlaying) {
 						animating = true
 					}
-					if (image._opacityTick(this.#isGallerySwitch || this._opacity < 1)) {
+					const isCrossfading = i === topFadeIdx
+					if (image._opacityTick((this.#isGallerySwitch && !isCrossfading) || this._opacity < 1)) {
 						animating = true
+						if (isCrossfading) {
+							layerFadeDone = false
+						}
 					}
 					if (image.opacity > 0) {
 						m._doneTotal += image._getTiles(scale)
 					}
 				}
+			}
+			if (layerFadeDone && fadeFrom !== undefined && fadeTo !== undefined) {
+				// Crossfade finished: drop the outgoing bottom layer so it stops planning tiles
+				const fromIdx = fadeFrom * perLayer + this._activeImageIdx
+				const fromImg = this.images.at(fromIdx)
+				if (fadeFrom < fadeTo && fromImg !== undefined) {
+					fromImg._tOpacity = 0
+					fromImg.opacity = 0
+				}
+				this.#layerFadeFrom = undefined
+				this.#layerFadeTo = undefined
 			}
 
 			m._toDrawTotal += this._toDraw.length
@@ -566,10 +597,33 @@ export class TileCanvas {
 
 		const r = this.#rect
 		const hybrid = m.micrio._engine._sogHybrid
+		const wipe = this._layerCompare?.mode === 'wipe' && this._omniNumLayers > 1 ? this._layerCompare : undefined
+		const wipePerLayer = wipe ? this.images.length / this._omniNumLayers : 0
+		const wipeSplitPx = wipe ? Math.round(el.width * Math.max(0, Math.min(1, wipe.position))) : 0
+		const scissorY = m.el.height - el.height - el.top
+		if (wipe) {
+			ctx.enable(ctx.SCISSOR_TEST)
+		}
 		let drawn = 0
 		let opaque = 0
 		for (const i of this._toDraw) {
 			this.#setTile(i)
+
+			if (wipe && wipePerLayer > 0) {
+				const imgLayer = Math.floor(r.image._localIdx / wipePerLayer)
+				if (imgLayer === wipe.layerA) {
+					if (wipeSplitPx <= 0) {
+						continue
+					}
+					ctx.scissor(el.left, scissorY, wipeSplitPx, el.height)
+				} else if (imgLayer === wipe.layerB) {
+					const rightW = el.width - wipeSplitPx
+					if (rightW <= 0) {
+						continue
+					}
+					ctx.scissor(el.left + wipeSplitPx, scissorY, rightW, el.height)
+				}
+			}
 
 			const isTargetLayer = r.layer === r.image._targetLayer - 1 || (!m._bareBone && r.layer === r.image._targetLayer)
 			const isBaseTile = i === r.image._endOffset - 1
@@ -603,6 +657,9 @@ export class TileCanvas {
 					this._fadeIn()
 				}
 			}
+		}
+		if (wipe) {
+			ctx.disable(ctx.SCISSOR_TEST)
 		}
 		// The SOG backdrop may only disappear once every planned tile is actually
 		// on screen: a loaded-but-still-fading tile or a failed one still needs it.
@@ -828,14 +885,95 @@ export class TileCanvas {
 
 	/** Sets the active layer for multi-layer omni objects. @internal */
 	_setActiveLayer(idx: number): void {
+		const prev = this.layer
+		const shouldFade =
+			this._layerCrossfade && !this._layerCompare && this._omniNumLayers > 1 && idx !== prev && this.images.length > 0
 		this.layer = idx
+		if (shouldFade) {
+			this.#layerFadeFrom = prev
+			this.#layerFadeTo = idx
+		} else {
+			this.#layerFadeFrom = undefined
+			this.#layerFadeTo = undefined
+		}
+		this._setActiveImage(this._activeImageIdx, 0, shouldFade)
+		this.view._changed = true
+	}
+
+	/** Configures live curtain wipe or opacity blend between two omni layers. @internal */
+	_setLayerCompare(compare: Models.ImageInfo.OmniLayerCompare | undefined): void {
+		this._layerCompare = compare
+		this.#layerFadeFrom = undefined
+		this.#layerFadeTo = undefined
 		this._setActiveImage(this._activeImageIdx)
 		this.view._changed = true
 	}
 
 	/** Sets the active image(s) for gallery/omni canvases. @internal */
-	_setActiveImage(idx: number, num = 0): void {
-		const offset = this.layer * (this.images.length / this._omniNumLayers)
+	_setActiveImage(idx: number, num = 0, fromLayerChange = false): void {
+		if (!fromLayerChange) {
+			this.#layerFadeFrom = undefined
+			this.#layerFadeTo = undefined
+		}
+		const perLayer = this.images.length / this._omniNumLayers
+		const cmp = this._layerCompare && this._omniNumLayers > 1 ? this._layerCompare : undefined
+		if (cmp) {
+			const idxA = cmp.layerA * perLayer + idx
+			const idxB = cmp.layerB * perLayer + idx
+			const p = Math.max(0, Math.min(1, cmp.position))
+			const lower = Math.min(idxA, idxB)
+			const upper = Math.max(idxA, idxB)
+			// In blend mode, keep lower-index layer at full opacity and dissolve the upper layer on top
+			// so premultiplied alpha blending stays 100% opaque with zero dark dip at 50%.
+			let upperOpacity = 1
+			if (cmp.mode === 'blend') {
+				upperOpacity = idxA < idxB ? p : 1 - p
+			}
+			for (let i = 0; i < this.images.length; i++) {
+				const im = this.images[i]
+				if (i === lower) {
+					im._tOpacity = 1
+					im.opacity = 1
+				} else if (i === upper) {
+					im._tOpacity = upperOpacity
+					im.opacity = upperOpacity
+				} else {
+					im._tOpacity = 0
+					im.opacity = 0
+				}
+			}
+			this._activeImageIdx = idx
+			this.view._changed = true
+			this._camera2d._correctMinMax()
+			return
+		}
+
+		if (fromLayerChange && this.#layerFadeFrom !== undefined && this.#layerFadeTo !== undefined) {
+			const fromIdx = this.#layerFadeFrom * perLayer + idx
+			const toIdx = this.#layerFadeTo * perLayer + idx
+			const lower = Math.min(fromIdx, toIdx)
+			const upper = Math.max(fromIdx, toIdx)
+			const fadingInUpper = toIdx === upper
+			for (let i = 0; i < this.images.length; i++) {
+				const im = this.images[i]
+				if (i === lower) {
+					im._tOpacity = 1
+					im.opacity = 1
+				} else if (i === upper) {
+					im.opacity = fadingInUpper ? 0 : 1
+					im._tOpacity = fadingInUpper ? 1 : 0
+				} else {
+					im._tOpacity = 0
+					im.opacity = 0
+				}
+			}
+			this._activeImageIdx = idx
+			this.view._changed = true
+			this._camera2d._correctMinMax()
+			return
+		}
+
+		const offset = this.layer * perLayer
 		for (let i = 0; i < this.images.length; i++) {
 			const im = this.images[i]
 			const diff = i - offset - idx

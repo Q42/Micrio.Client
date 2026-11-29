@@ -359,6 +359,38 @@ describe('omni — layers', () => {
 		spy.mockRestore()
 	})
 
+	it('supports layer crossfade, curtain wipe, and opacity blend modes', async () => {
+		const omni = await openOmni({ frames: 24, layers: 2, omni: { layerMode: 'wipe' } })
+		expect(omni.viewer.el.querySelector('.micrio-omni-wipe-handle')).not.toBeNull()
+		expect(get(omni.image.state.layerCompare)).toEqual({ mode: 'wipe', layerA: 0, layerB: 1, position: 0.5 })
+		// Both layer frames at index 0 are active at full opacity for scissor wipe
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?.opacity).toBe(1)
+
+		// Live-switching to blend mounts the blend slider and dissolves upper layer over full-opacity lower layer
+		omni.image._settings.update((s) => ({ ...s, omni: s.omni ? { ...s.omni, layerMode: 'blend' } : s.omni }))
+		await settle(2)
+		const slider = omni.viewer.el.querySelector<HTMLInputElement>('.micrio-omni-blend input[type="range"]')
+		expect(slider).not.toBeNull()
+		if (slider) {
+			slider.value = '30'
+			slider.dispatchEvent(new Event('input'))
+		}
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?.opacity).toBeCloseTo(0.3, 4)
+
+		// Live-switching to crossfade clears compare UI and smoothly fades layer switch while keeping rotation instant
+		omni.image._settings.update((s) => ({ ...s, omni: s.omni ? { ...s.omni, layerMode: 'crossfade' } : s.omni }))
+		await settle(2)
+		expect(omni.viewer.el.querySelector('.micrio-omni-blend')).toBeNull()
+		expect(get(omni.image.state.layerCompare)).toBeUndefined()
+		omni.image.state.layer.set(1)
+		// Immediately after layer switch, lower stays 1 and upper starts fading up from 0 -> 1
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?._tOpacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?.opacity).toBeLessThan(1)
+	})
+
 	it('starts on the omni startIndex', async () => {
 		const omni = await openOmni({ frames: 36, omni: { startIndex: 9 } })
 		const dial = sizeDial(omni)

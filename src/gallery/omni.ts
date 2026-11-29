@@ -24,6 +24,10 @@ type PreloadRangeFn = (
 ) => void
 
 /** Manages omni 3D object rotation UI: dial, swipe gestures, frame navigation, and layer menu. */
+function stopComparePointer(e: Event): void {
+	e.stopPropagation()
+}
+
 export class OmniUI {
 	#micrio: HTMLMicrioElement
 	#image: MicrioImage
@@ -189,14 +193,8 @@ export class OmniUI {
 			'requestIdleCallback' in globalThis ? Math.max(36, Math.floor(pagesPerLayer / 8) * 2) : 50,
 		)
 
-		const preload = (c: number, dir?: 1 | -1) => {
-			// Every frame is rendered from the single SOG; tile thumbnails are dead
-			// weight. The hybrid overlay requests only the settled frame's target
-			// layer itself, so the base/thumbnail preload is dead weight too.
-			if (micrio._engine._sog) {
-				return
-			}
-			const layerOffset = get(image.state.layer) * pagesPerLayer
+		const preloadLayer = (c: number, layerIdx: number, dir?: 1 | -1) => {
+			const layerOffset = layerIdx * pagesPerLayer
 			this.#preloadRangeFn(
 				c,
 				pagesPerLayer,
@@ -209,6 +207,22 @@ export class OmniUI {
 				hasArchive,
 				dir,
 			)
+		}
+
+		const preload = (c: number, dir?: 1 | -1) => {
+			// Every frame is rendered from the single SOG; tile thumbnails are dead
+			// weight. The hybrid overlay requests only the settled frame's target
+			// layer itself, so the base/thumbnail preload is dead weight too.
+			if (micrio._engine._sog) {
+				return
+			}
+			const cmp = get(image.state.layerCompare)
+			if (cmp && numLayers > 1) {
+				preloadLayer(c, cmp.layerA, dir)
+				preloadLayer(c, cmp.layerB, dir)
+				return
+			}
+			preloadLayer(c, get(image.state.layer), dir)
 		}
 		this.#preloadAt = preload
 
@@ -268,12 +282,220 @@ export class OmniUI {
 				dial?._setProps?.({ currentRotation: this.rotation })
 				preload(this.currentIndex)
 			}),
+			image.state.layerCompare.subscribe((cmp) => {
+				if (cmp) {
+					preload(this.currentIndex)
+				}
+			}),
 		)
 
-		// The editor toggles dial settings on the live image, so follow the settings store
-		// rather than reading `showDegrees` once at setup. It is compared in a local: the
-		// store's `omni` object is mutated in place, so `omni.showDegrees` has already
-		// changed by the time a subscriber runs.
+		// Live curtain-wipe & opacity-blend comparison controls for multi-layer omni objects
+		let compareEl: HTMLElement | undefined
+		let compareCleanup: (() => void) | undefined
+		let activeCompareMode: 'switch' | 'crossfade' | 'wipe' | 'blend' | undefined
+		const clearCompareUi = () => {
+			compareCleanup?.()
+			compareCleanup = undefined
+			compareEl?.remove()
+			compareEl = undefined
+		}
+		const getLayerLabel = (idx: number): string => {
+			const layers = image.$settings.omni?.layers
+			const lang = get(micrio._lang) || 'en'
+			const name = layers?.[idx]?.i18n?.[lang]?.trim()
+			return name || `Layer ${idx + 1}`
+		}
+		const mountCompareUi = (mode: 'wipe' | 'blend') => {
+			clearCompareUi()
+			const prev = get(image.state.layerCompare)
+			const layerA = prev && prev.layerA < numLayers ? prev.layerA : 0
+			const layerB =
+				prev && prev.layerB < numLayers && prev.layerB !== layerA ? prev.layerB : Math.min(1, numLayers - 1)
+			const position = prev ? prev.position : 0.5
+			image.state.layerCompare.set({ mode, layerA, layerB, position })
+
+			if (mode === 'wipe') {
+				const wrap = createElement('div', { className: 'micrio-omni-wipe', parent })
+				wrap.style.setProperty('--split', String(position))
+				createElement('div', { className: 'micrio-omni-wipe-line', parent: wrap })
+				const leftLbl = createElement('span', { className: 'micrio-omni-wipe-label left', parent: wrap })
+				leftLbl.textContent = getLayerLabel(layerA)
+				const rightLbl = createElement('span', { className: 'micrio-omni-wipe-label right', parent: wrap })
+				rightLbl.textContent = getLayerLabel(layerB)
+
+				const handle = createElement('button', {
+					className: 'micrio-omni-wipe-handle',
+					attrs: {
+						type: 'button',
+						'aria-label': 'Drag to compare layers',
+						'data-scroll-through': '',
+					},
+					parent: wrap,
+				})
+				handle.innerHTML =
+					'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>'
+
+				const setPos = (nextPos: number) => {
+					const clamped = Math.max(0.02, Math.min(0.98, nextPos))
+					wrap.style.setProperty('--split', String(clamped))
+					const cur = get(image.state.layerCompare)
+					if (cur) {
+						image.state.layerCompare.set({ ...cur, position: clamped })
+					}
+				}
+
+				const onDown = (e: PointerEvent) => {
+					if (e.button !== 0) {
+						return
+					}
+					e.preventDefault()
+					e.stopPropagation()
+					handle.classList.add('dragging')
+					micrio.events.enabled.set(false)
+					const onMove = (ev: PointerEvent) => {
+						const rect = micrio.getBoundingClientRect()
+						if (rect.width > 0) {
+							setPos((ev.clientX - rect.left) / rect.width)
+						}
+					}
+					const onUp = () => {
+						handle.classList.remove('dragging')
+						micrio.events.enabled.set(true)
+						globalThis.removeEventListener('pointermove', onMove)
+						globalThis.removeEventListener('pointerup', onUp)
+					}
+					globalThis.addEventListener('pointermove', onMove)
+					globalThis.addEventListener('pointerup', onUp)
+				}
+				const onKey = (e: KeyboardEvent) => {
+					const cur = get(image.state.layerCompare)
+					if (!cur) {
+						return
+					}
+					if (e.key === 'ArrowLeft') {
+						e.preventDefault()
+						setPos(cur.position - 0.05)
+					} else if (e.key === 'ArrowRight') {
+						e.preventDefault()
+						setPos(cur.position + 0.05)
+					}
+				}
+				handle.addEventListener('pointerdown', onDown)
+				handle.addEventListener('keydown', onKey)
+				const unsubLang = micrio._lang.subscribe(() => {
+					leftLbl.textContent = getLayerLabel(layerA)
+					rightLbl.textContent = getLayerLabel(layerB)
+				})
+				compareEl = wrap
+				compareCleanup = () => {
+					handle.removeEventListener('pointerdown', onDown)
+					handle.removeEventListener('keydown', onKey)
+					unsubLang()
+				}
+			} else {
+				const bar = createElement('div', {
+					className: 'micrio-omni-blend',
+					attrs: { 'data-scroll-through': '' },
+					parent,
+				})
+				const leftLbl = createElement('span', { parent: bar })
+				leftLbl.textContent = getLayerLabel(layerA)
+				const sliderEl = createElement('input', {
+					attrs: {
+						type: 'range',
+						min: '0',
+						max: '100',
+						step: '1',
+						value: String(Math.round(position * 100)),
+						'aria-label': 'Blend between omni layers',
+					},
+					parent: bar,
+				})
+				if (!(sliderEl instanceof HTMLInputElement)) {
+					return
+				}
+				const slider = sliderEl
+				const rightLbl = createElement('span', { parent: bar })
+				rightLbl.textContent = getLayerLabel(layerB)
+				const pct = createElement('span', { className: 'micrio-omni-blend-pct', parent: bar })
+				pct.textContent = `${Math.round(position * 100)}%`
+
+				const onInput = () => {
+					const val = Number(slider.value) / 100
+					pct.textContent = `${Math.round(val * 100)}%`
+					const cur = get(image.state.layerCompare)
+					if (cur) {
+						image.state.layerCompare.set({ ...cur, position: val })
+					}
+				}
+				slider.addEventListener('input', onInput)
+				bar.addEventListener('pointerdown', stopComparePointer)
+				const unsubLang = micrio._lang.subscribe(() => {
+					leftLbl.textContent = getLayerLabel(layerA)
+					rightLbl.textContent = getLayerLabel(layerB)
+				})
+				compareEl = bar
+				compareCleanup = () => {
+					slider.removeEventListener('input', onInput)
+					bar.removeEventListener('pointerdown', stopComparePointer)
+					unsubLang()
+				}
+			}
+		}
+
+		const syncLayerMode = (mode: 'switch' | 'crossfade' | 'wipe' | 'blend' | undefined) => {
+			if (numLayers <= 1) {
+				if (compareEl) {
+					clearCompareUi()
+					image.state.layerCompare.set(undefined)
+				}
+				activeCompareMode = undefined
+				return
+			}
+			const nextMode = mode ?? 'switch'
+			if (nextMode === activeCompareMode) {
+				// Refresh localized layer labels if renamed while active
+				if (compareEl) {
+					const cur = get(image.state.layerCompare)
+					if (cur && nextMode === 'wipe') {
+						const l = compareEl.querySelector('.micrio-omni-wipe-label.left')
+						const r = compareEl.querySelector('.micrio-omni-wipe-label.right')
+						if (l) {
+							l.textContent = getLayerLabel(cur.layerA)
+						}
+						if (r) {
+							r.textContent = getLayerLabel(cur.layerB)
+						}
+					} else if (cur && nextMode === 'blend') {
+						const spans = Array.from(compareEl.querySelectorAll('span'))
+						const leftSpan = spans.at(0)
+						const rightSpan = spans.at(1)
+						if (leftSpan !== undefined) {
+							leftSpan.textContent = getLayerLabel(cur.layerA)
+						}
+						if (rightSpan !== undefined) {
+							rightSpan.textContent = getLayerLabel(cur.layerB)
+						}
+					}
+				}
+				return
+			}
+			activeCompareMode = nextMode
+			if (nextMode === 'wipe' || nextMode === 'blend') {
+				mountCompareUi(nextMode)
+			} else {
+				clearCompareUi()
+				image.state.layerCompare.set(undefined)
+			}
+		}
+		syncLayerMode(omni.layerMode)
+		this.#cleanups.push(() => {
+			clearCompareUi()
+			image.state.layerCompare.set(undefined)
+		})
+
+		// The editor toggles dial & layer comparison settings on the live image, so follow
+		// the settings store rather than reading them once at setup.
 		let shownDegrees = Boolean(omni.showDegrees)
 		this.#cleanups.push(
 			image._settings.subscribe((s) => {
@@ -282,6 +504,7 @@ export class OmniUI {
 					shownDegrees = degrees
 					dial?._setProps?.({ degrees })
 				}
+				syncLayerMode(s.omni?.layerMode)
 			}),
 		)
 

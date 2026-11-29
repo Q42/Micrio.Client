@@ -597,6 +597,7 @@ export class Engine {
 			canvas._omniFieldOfView = settings.omni.fieldOfView ?? 0
 			canvas._omniVerticalAngle = settings.omni.verticalAngle ?? 0
 			canvas._omniOffsetX = settings.omni.offsetX ?? 0
+			canvas._layerCrossfade = settings.omni.layerMode === 'crossfade'
 			c.state.view.set([0, 0, 1, 1])
 		}
 		if (Object.hasOwn(this.micrio.dataset, 'limited') && c.canvas) {

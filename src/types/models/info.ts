@@ -368,6 +368,15 @@ export namespace ImageInfo {
 		fileSize: number
 	}
 
+	/** Live comparison state between two layers of a multi-layer Omni object. */
+	export interface OmniLayerCompare {
+		mode: 'wipe' | 'blend'
+		layerA: number
+		layerB: number
+		/** Curtain split fraction `[0..1]` (for `wipe`) or blend alpha `[0..1]` (for `blend`). */
+		position: number
+	}
+
 	export interface OmniSettings {
 		/** Number of frames */
 		frames: number
@@ -398,6 +407,8 @@ export namespace ImageInfo {
 		sog?: SogInfo[]
 		/** Optional starting layer idx */
 		layerStartIndex?: number
+		/** Layer switching / comparison presentation for multi-layer Omni objects */
+		layerMode?: 'switch' | 'crossfade' | 'wipe' | 'blend'
 		/** Hide the rotation dial */
 		noDial?: boolean
 		/** Show degrees on dial */
