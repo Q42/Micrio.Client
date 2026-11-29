@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { get } from '$core/store'
 import type { Models } from '$types/models'
 import { marker } from '../../fixtures/bundles'
 import { markerBundle, openMarkers } from '../../fixtures/markers'
@@ -418,6 +419,49 @@ describe('markers — reopen same image id', () => {
 			4000,
 			'marker repositioned by reopened image camera',
 		)
+		opened.viewer.destroy()
+	})
+})
+
+describe('markers — omni layers', () => {
+	it('filters markers by visibleLayers as image.state.layer changes and switches layer on imageLayer open', async () => {
+		const mLayer0 = marker('layer0', { visibleLayers: [0], imageLayer: 1 })
+		const mLayer1 = marker('layer1', { visibleLayers: [1] })
+		const mAll = marker('allLayers')
+		const opened = await openMarkers(
+			markerBundle({
+				markers: [mLayer0, mLayer1, mAll],
+				settings: {
+					omni: {
+						frames: 8,
+						startIndex: 0,
+						fieldOfView: 0,
+						verticalAngle: 0,
+						distance: 0,
+						offsetX: 0,
+						layers: [{ i18n: { en: 'Closed' } }, { i18n: { en: 'Open' } }],
+					},
+				},
+			}),
+		)
+
+		// Default layer 0: layer0 + allLayers visible, layer1 hidden
+		expect(opened.markerEl('layer0')).not.toBeNull()
+		expect(opened.markerEl('allLayers')).not.toBeNull()
+		expect(opened.markerEl('layer1')).toBeNull()
+
+		// Opening layer0 (which has imageLayer: 1) switches to layer 1
+		opened.markerEl('layer0')?.querySelector<HTMLButtonElement>('button')?.click()
+		await waitFor(() => get(opened.image().state.layer) === 1, 4000, 'image layer switched to 1')
+		await waitFor(() => opened.markerEl('layer1') !== null, 4000, 'layer1 marker visible')
+		expect(opened.markerEl('layer0')).toBeNull()
+		expect(opened.markerEl('allLayers')).not.toBeNull()
+
+		// Switching back to layer 0 (after closing the marker) restores layer0 and hides layer1
+		opened.image().state.marker.set(undefined)
+		opened.image().state.layer.set(0)
+		await waitFor(() => opened.markerEl('layer0') !== null, 4000, 'layer0 marker restored')
+		expect(opened.markerEl('layer1')).toBeNull()
 		opened.viewer.destroy()
 	})
 })

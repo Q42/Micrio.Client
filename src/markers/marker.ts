@@ -365,6 +365,14 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 			}
 
 			await tick()
+			// Switch to the marker's target omni layer when opening
+			if (
+				marker.imageLayer !== undefined &&
+				marker.imageLayer >= 0 &&
+				marker.imageLayer < (omni?.layers?.length ?? 1)
+			) {
+				image.state.layer.set(marker.imageLayer)
+			}
 			// Started before the primary camera moves, so both panes of a split animate at once
 			const splitFlown = !immediatelyStartMyTourAtBeginning && flySplitToLink()
 			// When a marker inside a Grid carries a `gridEffect`, let the Grid controller drive

@@ -161,6 +161,8 @@ export namespace ImageData {
 
 		/** If an image has multiple layers, switch to this layer */
 		imageLayer?: number
+		/** Omni-objects with multiple layers: only display this marker on the specified layer indices (omitted/empty = all layers) */
+		visibleLayers?: number[]
 
 		/** Content type, for displaying */
 		type?: 'default' | 'image' | 'audio' | 'video' | 'media' | 'link' | 'waypoint' | 'cluster'

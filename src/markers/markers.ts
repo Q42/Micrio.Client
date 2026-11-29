@@ -75,8 +75,13 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				}
 				lastClusterViewWidth = width
 			}
+			const activeLayer =
+				image._isOmni && (image.$settings.omni?.layers?.length ?? 1) > 1 ? get(image.state.layer) : undefined
 			const markers = image.$data?.markers?.filter(
-				(m) => !m.noMarker && (!m.i18n || m.i18n[get(micrio._lang)] !== undefined),
+				(m) =>
+					!m.noMarker &&
+					(!m.i18n || m.i18n[get(micrio._lang)] !== undefined) &&
+					(activeLayer === undefined || !m.visibleLayers?.length || m.visibleLayers.includes(activeLayer)),
 			)
 			if (!markers) {
 				return
@@ -300,9 +305,21 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 		 * own marker when clicked. They are intentionally rendered *before* the
 		 * marker elements, so marker dots (and waypoints) stay on top of them.
 		 */
-		const updateClickableAreas = ($markers: Models.ImageData.Marker[] | undefined, inactive: boolean, lang: string) => {
+		const updateClickableAreas = (
+			$markers: Models.ImageData.Marker[] | undefined,
+			inactive: boolean,
+			lang: string,
+			activeLayer: number | undefined,
+		) => {
 			const areas =
-				!inactive && $markers ? $markers.filter((m) => m.clickableArea && (!m.i18n || m.i18n[lang] !== undefined)) : []
+				!inactive && $markers
+					? $markers.filter(
+							(m) =>
+								m.clickableArea &&
+								(!m.i18n || m.i18n[lang] !== undefined) &&
+								(activeLayer === undefined || !m.visibleLayers?.length || m.visibleLayers.includes(activeLayer)),
+						)
+					: []
 			const areasById = new Map(areas.map((m) => [m.id, m]))
 
 			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-embed[data-marker-id]')) {
@@ -394,8 +411,15 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				}
 			}
 
+			const activeLayer =
+				image._isOmni && (image.$settings.omni?.layers?.length ?? 1) > 1 ? get(image.state.layer) : undefined
+
 			if ($visible) {
-				const filtered = $visible.filter((m) => !m.i18n || m.i18n[$_lang] !== undefined)
+				const filtered = $visible.filter(
+					(m) =>
+						(!m.i18n || m.i18n[$_lang] !== undefined) &&
+						(activeLayer === undefined || !m.visibleLayers?.length || m.visibleLayers.includes(activeLayer)),
+				)
 				const expected = new Set(filtered.map((m) => m.id))
 
 				for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker')) {
@@ -445,7 +469,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				this.#labelSizes.clear()
 			}
 
-			updateClickableAreas($visible, Boolean(inactive), $_lang)
+			updateClickableAreas($visible, Boolean(inactive), $_lang, activeLayer)
 
 			if (image.$settings.clusterMarkers && !inactive) {
 				updateOverlapped()
@@ -456,6 +480,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 		this._watchLater(image.data, rebuild)
 		this._watchLater(image._settings, rebuild)
+		this._watchLater(image.state.layer, rebuild)
 		this._watchLater(switching, rebuild)
 		this._watchLater(micrioState.tour, rebuild)
 		this._watchLater(micrio._spaceRevision, rebuild)
