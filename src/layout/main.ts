@@ -89,8 +89,8 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	#didStart: string[] = []
 	#logoOrg: Models.ImageInfo.Organisation | undefined
 	#activePopupMarkerId: string | undefined
-	#markerElements = new Map<string, HTMLElement>()
-	#embedElements = new Map<string, HTMLElement>()
+	#markerElements = new Map<MicrioImage, HTMLElement>()
+	#embedElements = new Map<MicrioImage, HTMLElement>()
 	#audioController: MicrioAudioController | undefined
 	/** The image the audio controller was built for: it captures that image's playlist and 360
 	 *  geometry, so moving to another audio image needs a fresh one. */
@@ -595,7 +595,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	#syncImageLayer(
-		map: Map<string, HTMLElement>,
+		map: Map<MicrioImage, HTMLElement>,
 		tag: string,
 		layerKey: string,
 		visible: MicrioImage[],
@@ -603,22 +603,22 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		hasContent: (img: MicrioImage) => boolean,
 	) {
 		const filtered = visible.filter((i): i is MicrioImage => hasContent(i))
-		const visibleIds = new Set(filtered.map((i) => i.id))
+		const visibleSet = new Set(filtered)
 
-		for (const [id, el] of map) {
-			if (!visibleIds.has(id)) {
+		for (const [img, el] of map) {
+			if (!visibleSet.has(img)) {
 				el.remove()
-				map.delete(id)
+				map.delete(img)
 			}
 		}
 
 		if (enabled && this.#isRegistered(tag)) {
 			for (const img of filtered) {
-				if (map.has(img.id)) {
+				if (map.has(img)) {
 					continue
 				}
 				const el = createElement(tag, { setProps: { image: img } })
-				map.set(img.id, el)
+				map.set(img, el)
 				this.#placeAt(el, layerKey)
 			}
 		} else {

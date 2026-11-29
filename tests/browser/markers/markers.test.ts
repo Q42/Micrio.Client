@@ -388,3 +388,36 @@ describe('markers — clickable areas', () => {
 		opened.viewer.destroy()
 	})
 })
+
+describe('markers — reopen same image id', () => {
+	it('rebuilds the markers layer when an image is closed and reopened with the same id', async () => {
+		const bundle = markerBundle({ markers: [marker('m1', { x: 0.25, y: 0.25 })] })
+		const opened = await openMarkers(bundle)
+		const firstLayer = opened.layer()
+		const firstImg = opened.image()
+		expect(firstLayer).not.toBeNull()
+
+		opened.viewer.el.closeGallery()
+		await opened.viewer.el.open({
+			id: firstImg.id,
+			info: firstImg.$info,
+			settings: firstImg.$settings,
+			data: firstImg.$data,
+		})
+		await waitFor(
+			() => opened.layer() !== null && opened.layer() !== firstLayer,
+			4000,
+			'a fresh markers layer bound to the reopened image',
+		)
+		await waitFor(() => opened.markerEl('m1') !== null, 4000, 'reopened marker element')
+
+		const beforeX = opened.markerEl('m1')?.style.getPropertyValue('--x')
+		opened.image().camera.setView([0.1, 0.1, 0.4, 0.4])
+		await waitFor(
+			() => opened.markerEl('m1')?.style.getPropertyValue('--x') !== beforeX,
+			4000,
+			'marker repositioned by reopened image camera',
+		)
+		opened.viewer.destroy()
+	})
+})
