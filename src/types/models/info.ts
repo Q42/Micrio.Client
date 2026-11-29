@@ -381,6 +381,8 @@ export namespace ImageInfo {
 		distance: number
 		/** Adjust the center for an object */
 		offsetX: number
+		/** Derive camera distance, FOV, vertical angle and horizontal offset automatically from embedded SOG metadata */
+		autoCamera?: boolean
 		/** Put the labels on the side of the object */
 		sideLabels?: boolean
 		/**

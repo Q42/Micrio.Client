@@ -439,6 +439,31 @@ export class MicrioImage {
 				this.canvas?._setActiveLayer(l)
 				this.#engine.render()
 			})
+			this._settings.subscribe((next) => {
+				const o = next?.omni
+				const c = this.canvas
+				if (!o || !c) {
+					return
+				}
+				const dist = -(o.distance ?? 0)
+				const fov = o.fieldOfView ?? 0
+				const vAngle = o.verticalAngle ?? 0
+				const offX = o.offsetX ?? 0
+				if (
+					c._omniDistance === dist &&
+					c._omniFieldOfView === fov &&
+					c._omniVerticalAngle === vAngle &&
+					c._omniOffsetX === offX
+				) {
+					return
+				}
+				c._omniDistance = dist
+				c._omniFieldOfView = fov
+				c._omniVerticalAngle = vAngle
+				c._omniOffsetX = offX
+				this.state.view.update((v) => v)
+				this.#engine.render()
+			})
 		}
 
 		const micrioRef = this.#engine.micrio
