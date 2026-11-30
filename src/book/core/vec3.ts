@@ -1,3 +1,4 @@
+/** @internal */
 export class Vec3 {
 	constructor(
 		public _x = 0,

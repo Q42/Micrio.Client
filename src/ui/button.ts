@@ -29,20 +29,6 @@ export class MicrioButton extends MicrioElement<ButtonProps> {
 	#prevType?: string
 
 	/** @internal */
-	protected _syncDisplay() {
-		const p = this._props
-		if (p.type !== this.#prevType) {
-			if (this.#prevType) {
-				this.classList.remove(this.#prevType)
-			}
-			if (p.type) {
-				this.classList.add(p.type)
-			}
-			this.#prevType = p.type
-		}
-	}
-
-	/** @internal */
 	protected _render() {
 		const p = this._props
 		const key = `${p.type}|${p.icon?.src ?? ''}|${p.title ?? ''}|${p.disabled ?? ''}|${p.active ?? ''}|${p.className ?? ''}|${p.href ?? ''}|${p.blankTarget ?? ''}|${p.noClick ?? ''}`

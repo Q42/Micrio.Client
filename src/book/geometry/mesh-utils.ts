@@ -1,22 +1,27 @@
 import { GRID_COLS, GRID_ROWS } from '../core/settings'
+/** @internal */
 export { GRID_COLS, GRID_ROWS, VERTEX_COUNT } from '../core/settings'
 
+/** @internal */
 export interface EdgeConstraint {
 	_i: number
 	_j: number
 	_restLength: number
 }
 
+/** @internal */
 export interface BendingConstraint {
 	_i: number
 	_j: number
 	_restLength: number
 }
 
+/** @internal */
 export interface TriangleData {
 	_indices: [number, number, number]
 }
 
+/** @internal */
 export function buildIndexBuffer(triangles: TriangleData[]): Uint32Array {
 	const buf = new Uint32Array(triangles.length * 3)
 	for (let i = 0; i < triangles.length; i++) {
@@ -28,6 +33,7 @@ export function buildIndexBuffer(triangles: TriangleData[]): Uint32Array {
 	return buf
 }
 
+/** @internal */
 export function computeVertexNormals(
 	positions: Float32Array,
 	triangles: TriangleData[],
@@ -82,6 +88,7 @@ export function computeVertexNormals(
 	return normals
 }
 
+/** @internal */
 export function addEdgeConstraint(
 	i: number,
 	j: number,
@@ -103,6 +110,7 @@ export function addEdgeConstraint(
 	constrs.push({ _i: i, _j: j, _restLength: restLen })
 }
 
+/** @internal */
 export function addGridConstraints(baseIdx: number, add: (i: number, j: number) => void): void {
 	const idx = (c: number, r: number): number => baseIdx + r * GRID_COLS + c
 	for (let r = 0; r < GRID_ROWS; r++) {

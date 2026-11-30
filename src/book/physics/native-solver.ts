@@ -6,7 +6,7 @@ import type { EdgeConstraint, BendingConstraint } from '../geometry/mesh-utils'
 
 const EPS = 1e-12
 
-/** Structure-of-arrays constraint layout for cache-friendly iteration. */
+/** Structure-of-arrays constraint layout for cache-friendly iteration. @internal */
 export interface ConstraintSet {
 	count: number
 	i: Int32Array
@@ -14,6 +14,7 @@ export interface ConstraintSet {
 	restLength: Float32Array
 }
 
+/** @internal */
 export interface SubstepParams {
 	dt: number
 	solverIterations: number
@@ -24,7 +25,7 @@ export interface SubstepParams {
 	gravityEnabled: boolean
 }
 
-/** Flatten a mesh's {_i, _j, _restLength} constraint list into SoA buffers. */
+/** Flatten a mesh's {_i, _j, _restLength} constraint list into SoA buffers. @internal */
 export function buildConstraintSet(constraints: EdgeConstraint[] | BendingConstraint[]): ConstraintSet {
 	const count = constraints.length
 	const i = new Int32Array(count)
@@ -43,6 +44,7 @@ export function buildConstraintSet(constraints: EdgeConstraint[] | BendingConstr
  * Run one XPBD substep over all vertices and constraints.
  * Mutates `positions` / `velocities` in place and writes the start-of-step
  * position backup into `prevPositions`.
+ * @internal
  */
 export function runSubstep(
 	positions: Float32Array,

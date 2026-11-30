@@ -302,9 +302,6 @@ export class Coordinates {
 
 /** Represents the screen viewport of a TileCanvas element. @internal */
 export class Viewport {
-	/** Int32Array view for efficient JS access [width, height, left, top]. */
-	readonly arr: Int32Array = new Int32Array(4)
-
 	constructor(
 		public width = 0,
 		public height = 0,

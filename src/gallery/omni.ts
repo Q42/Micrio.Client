@@ -33,8 +33,7 @@ export class OmniUI {
 	#image: MicrioImage
 	#parent: HTMLElement
 
-	#swiperLength = 0
-	#swiperOpts: { sensitivity?: number; continuous?: boolean; coverLimit?: boolean } = {}
+	#sensitivity = 1
 
 	#startIndex: number | undefined
 	/** Rotation at the start of a drag, in degrees (seamless mode). */
@@ -74,7 +73,7 @@ export class OmniUI {
 	}
 
 	/** Preloads the base textures an animated rotation is heading towards. @internal */
-	preloadDirection(center: number, dir: 1 | -1): void {
+	_preloadDirection(center: number, dir: 1 | -1): void {
 		this.#preloadAt?.(center, dir)
 	}
 
@@ -251,14 +250,8 @@ export class OmniUI {
 			dial = el
 		}
 
-		this.#swiperLength = pagesPerLayer
-		this.#swiperOpts = { continuous: true }
-
 		this.#goto = (idx: number) => {
-			while (idx < 0) {
-				idx += pagesPerLayer
-			}
-			idx %= pagesPerLayer
+			idx = ((idx % pagesPerLayer) + pagesPerLayer) % pagesPerLayer
 			image.canvas?._setActiveImage(idx, 0)
 			image.state.omniRotation.set((idx / pagesPerLayer) * 360)
 			preload(idx)
@@ -594,9 +587,7 @@ export class OmniUI {
 	#initSwiper() {
 		const micrio = this.#micrio
 
-		if (!this.#swiperOpts.sensitivity) {
-			this.#swiperOpts.sensitivity = Number(micrio.dataset.swipeSensitivity ?? 1)
-		}
+		this.#sensitivity = Number(micrio.dataset.swipeSensitivity ?? 1)
 
 		const snap = micrio.dataset.swipeSnap
 		if (snap) {
@@ -605,18 +596,11 @@ export class OmniUI {
 
 		this.#micrio.dataset.hooked = ''
 
-		// The subscription only fires on *change*, so the flag has to be seeded from
-		// the current view too — otherwise the first single-pointer drag is inert
-		// until the camera view happens to change.
+		// Rotate while the image's full width is visible: a horizontal drag then
+		// has nothing to pan, so it turns the object, while the same drag can
+		// still pan the vertically cropped view.
 		const syncFullWidth = (v: Models.Camera.View | undefined): void => {
-			if (this.#swiperOpts.coverLimit) {
-				this.#isFullWidth = this.#image.camera.isZoomedOut()
-			} else {
-				// Rotate while the image's full width is visible: a horizontal drag then
-				// has nothing to pan, so it turns the object, while the same drag can
-				// still pan the vertically cropped view.
-				this.#isFullWidth = v ? Math.round(v[2] * 1000) / 1000 >= 1 : true
-			}
+			this.#isFullWidth = v ? Math.round(v[2] * 1000) / 1000 >= 1 : true
 		}
 		this.#cleanups.push(this.#image.state.view.subscribe(syncFullWidth))
 
@@ -720,34 +704,17 @@ export class OmniUI {
 			return
 		}
 		const { camera } = current
-		const scale = !this.#swiperOpts.continuous
-			? 1
-			: Math.max(0.1, (camera.getXY(1, 0.5)[0] - camera.getXY(0, 0.5)[0]) / this.#micrio.offsetWidth)
+		const scale = Math.max(0.1, (camera.getXY(1, 0.5)[0] - camera.getXY(0, 0.5)[0]) / this.#micrio.offsetWidth)
 		if (this.#seamless) {
 			// Seamless: the drag moves through degrees, not frame steps.
-			const deltaDeg =
-				((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) * 360 * (this.#swiperOpts.sensitivity ?? 1)
+			const deltaDeg = ((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) * 360 * this.#sensitivity
 			this.#setRotation(this.#startRotation - deltaDeg)
 			return
 		}
 
-		const delta = Math.round(
-			((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) *
-				this.#swiperLength *
-				(this.#swiperOpts.sensitivity ?? 1),
-		)
-		let idx = this.#startIndex - delta
-
-		if (this.#swiperOpts.continuous) {
-			while (idx < 0) {
-				idx += this.#swiperLength
-			}
-			while (idx > this.#swiperLength - 1) {
-				idx -= this.#swiperLength
-			}
-		}
-
-		idx = Math.max(0, Math.min(this.#swiperLength - 1, idx))
+		const frames = this.#frames || 1
+		const delta = Math.round(((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) * frames * this.#sensitivity)
+		const idx = (((this.#startIndex - delta) % frames) + frames) % frames
 
 		if (idx !== this.currentIndex) {
 			this.#goto(idx)

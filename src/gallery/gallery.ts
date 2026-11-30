@@ -181,7 +181,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		if (this.#book3d) {
 			await this.#book3d.goto(page)
 		} else if (this.#swipeGallery) {
-			await this.#swipeGallery.animateTo(page, fast, duration, prevPage)
+			await this.#swipeGallery._animateTo(page, fast, duration, prevPage)
 		} else if (changed) {
 			const pageImages = this.#pageToImages[page]
 			const num = (pageImages?.length ?? 1) - 1
@@ -534,7 +534,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		parent.album = album
 
 		if (this.#swipeGallery) {
-			this.#swipeGallery.setup(pageIdx, parent, engine)
+			this.#swipeGallery._setup(pageIdx, parent, engine)
 			this.#currentImageIdx = startImageIdx
 			this.#currentPage = pageIdx
 			this.#syncPageCamera()
@@ -549,10 +549,8 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		} else {
 			// Switch gallery: embed all images on the parent canvas
 			for (const d of images) {
-				if ('state' in d && !('image' in d)) {
-					d.camera = parent.camera
-				}
-				void engine._addEmbed(d, parent, { opacity: 0, asImage: 'camera' in d })
+				d.camera = parent.camera
+				void engine._addEmbed(d, parent, { opacity: 0, asImage: true })
 			}
 			const pageImages = this.#pageToImages[pageIdx]
 			const num = (pageImages?.length ?? 1) - 1
@@ -566,9 +564,9 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// Strip-swipe pointer events on the canvas element
 		if (this.#swipeGallery && images.length > 1) {
 			const swipeGallery = this.#swipeGallery
-			micrio.canvas.element.addEventListener('pointerdown', swipeGallery.handlePointerDown)
+			micrio.canvas.element.addEventListener('pointerdown', swipeGallery._handlePointerDown)
 			this._addCleanup(() => {
-				micrio.canvas.element.removeEventListener('pointerdown', swipeGallery.handlePointerDown)
+				micrio.canvas.element.removeEventListener('pointerdown', swipeGallery._handlePointerDown)
 			})
 		}
 
@@ -847,7 +845,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		this.#book3d = undefined
 		this.#omni?.destroy()
 		this.#omni = undefined
-		this.#swipeGallery?.destroy()
+		this.#swipeGallery?._destroy()
 		this.#swipeGallery = undefined
 	}
 }

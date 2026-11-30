@@ -204,8 +204,13 @@ export class HTMLMicrioElement extends MicrioElement {
 	 */
 	readonly _engine: Engine = new Engine(this)
 
-	/** The Gaussian splat renderer used for `data-prefer-sog`/`data-sog` images. @internal */
-	readonly _sogRenderer: SogRenderer = new SogRenderer(this)
+	/** The Gaussian splat renderer used for `data-prefer-sog`/`data-sog` images (created on first use). */
+	#sogRenderer?: SogRenderer
+
+	/** @internal */
+	get _sogRenderer(): SogRenderer {
+		return (this.#sogRenderer ??= new SogRenderer(this))
+	}
 
 	/** The root MicrioMain UI component instance.
 	 * @internal
@@ -547,7 +552,7 @@ export class HTMLMicrioElement extends MicrioElement {
 		closeAllSplits(this, true)
 		this.current.set(undefined)
 		this.events.enabled.set(false)
-		this._sogRenderer.dispose()
+		this.#sogRenderer?.dispose()
 		this._engine._sog = false
 		this._engine._sogHybrid = false
 		this._engine._sogSettled = true
@@ -945,7 +950,7 @@ export class HTMLMicrioElement extends MicrioElement {
 		this._engine._sogHybrid = sogHybrid
 		this._engine._sogSettled = true
 		if (!sogHybrid) {
-			this._sogRenderer.dispose()
+			this.#sogRenderer?.dispose()
 		}
 
 		// ── Deduplicate ───────────────────────────────────────────────────────
@@ -1194,7 +1199,7 @@ export class HTMLMicrioElement extends MicrioElement {
 			return
 		}
 		if (this._engine._sog) {
-			this._sogRenderer.dispose()
+			this.#sogRenderer?.dispose()
 			this._engine._sog = false
 			this._engine._sogHybrid = false
 			this._engine._sogSettled = true

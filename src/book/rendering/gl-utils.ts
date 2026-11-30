@@ -1,3 +1,4 @@
+/** @internal */
 export function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
 	const shader = gl.createShader(type)
 	if (!shader) {
@@ -13,6 +14,7 @@ export function compileShader(gl: WebGL2RenderingContext, type: number, src: str
 	return shader
 }
 
+/** @internal */
 export function createGLProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: string): WebGLProgram {
 	const vs = compileShader(gl, gl.VERTEX_SHADER, vertSrc)
 	const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSrc)
@@ -37,6 +39,7 @@ export function createGLProgram(gl: WebGL2RenderingContext, vertSrc: string, fra
 	return prog
 }
 
+/** @internal */
 export function setupTextureParams(gl: WebGL2RenderingContext, tex: WebGLTexture): void {
 	gl.bindTexture(gl.TEXTURE_2D, tex)
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -45,6 +48,7 @@ export function setupTextureParams(gl: WebGL2RenderingContext, tex: WebGLTexture
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
 }
 
+/** @internal */
 export function createWhiteTexture(gl: WebGL2RenderingContext): WebGLTexture {
 	const tex = gl.createTexture()
 	gl.bindTexture(gl.TEXTURE_2D, tex)

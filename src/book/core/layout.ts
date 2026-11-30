@@ -4,6 +4,7 @@ import { DEFAULT_ASPECT } from './settings'
 /**
  * The page layout of a book: how the images are paired onto physical pages and
  * the aspect ratios each page (and each face) is initialised with.
+ * @internal
  */
 export interface PageLayout {
 	/** Number of physical pages: `ceil(images.length / 2)`. */
@@ -34,6 +35,7 @@ export interface PageLayout {
  * Note that every page shares one geometry (the book-wide average aspect);
  * per-image aspects are honoured by rendering each texture in its own region of
  * the page (see `computeTexRegion`) rather than by resizing the page.
+ * @internal
  */
 export function computePageLayout(images: Models.ImageInfo.ImageInfo[]): PageLayout {
 	const pageCnt = Math.ceil(images.length / 2)
@@ -99,6 +101,7 @@ export function computePageLayout(images: Models.ImageInfo.ImageInfo[]): PageLay
  * mirrored), so the image's far edge sits on the spine (`uMin = 1 - fU`).
  * Otherwise the spine lies at sampled u = 0 and the image's near edge sits on it
  * (`uMin = 0`). Vertically the image stays centered.
+ * @internal
  */
 export function computeTexRegion(
 	texAspect: number,

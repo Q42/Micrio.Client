@@ -52,7 +52,7 @@ import {
 } from './geometry/uv-project'
 import { computeWeightFactor, computePageSpineY, applySpineDelta } from './animation/spine-sync'
 import { computePageLayout, computeTexRegion } from './core/layout'
-import { getPreset, getPresets } from './rendering/lighting'
+import { getPreset } from './rendering/lighting'
 import { archive } from '$utils/archive'
 import type { MicrioImage } from '$core/image'
 import type { TextureBitmap } from '$render/textures'
@@ -82,6 +82,7 @@ function mul4(a: Float32Array, b: Float32Array): Float32Array {
 	return o
 }
 
+/** @internal */
 export interface DrawnImage {
 	/** The micrio image id. */
 	id: string
@@ -93,6 +94,7 @@ export interface DrawnImage {
 	bounds: [number, number, number, number]
 }
 
+/** @internal */
 export interface BookViewerOptions {
 	/** The WebGL2 canvas to render into. Must be present in the document and sized by its host. */
 	_canvas: HTMLCanvasElement
@@ -119,8 +121,8 @@ export interface BookViewerOptions {
 	_iiifBaseUrl?: string
 }
 
+/** @internal */
 export class BookViewer {
-	static _getPresets = getPresets
 	readonly _ready: Promise<void>
 
 	#hardCover: boolean
@@ -491,11 +493,10 @@ export class BookViewer {
 		rotX?: number,
 		rotY?: number,
 		rotZ?: number,
-		transY?: number,
+		_transY?: number,
 		scaleX?: number,
 		scaleY?: number,
 	): { matrix: Float32Array; facing: boolean; obscured: boolean } | null {
-		void transY
 		// `width` is the element's content width in CSS pixels: `scale` is a
 		// fraction of the page width, so the object's world width is
 		// `scale·pageWidth` no matter how many CSS pixels the content has.

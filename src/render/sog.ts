@@ -122,7 +122,7 @@ const imageBaseHost = (image: MicrioImage): string => {
 const sogUrl = (image: MicrioImage, sog: Models.ImageInfo.SogInfo): string =>
 	`${imageBaseHost(image)}/${encodeURIComponent(image.$info.tilesId || image.id)}/sog/${encodeURIComponent(sog.name)}-${sog.timestamp}.sog.bin`
 
-/** True when this bundle should use the SOG viewer, alone or as the hybrid overlay. */
+/** True when this bundle should use the SOG viewer, alone or as the hybrid overlay. @internal */
 export const isSogBundle = (micrio: HTMLMicrioElement, bundle: Models.ImageBundle.BundleImage): boolean => {
 	if (!prefersSog(micrio) && !wantsSogHybrid(micrio)) {
 		return false
@@ -137,6 +137,7 @@ export const isSogBundle = (micrio: HTMLMicrioElement, bundle: Models.ImageBundl
  * the nearest photographed frame and the SOG drops behind the photo, filling
  * the target tiles that are still loading. `data-prefer-sog` keeps forcing the
  * SOG-only renderer, so it wins when both are set.
+ * @internal
  */
 export const isSogHybrid = (micrio: HTMLMicrioElement): boolean => !prefersSog(micrio) && wantsSogHybrid(micrio)
 

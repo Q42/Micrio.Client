@@ -144,7 +144,6 @@ export class Grid extends MicrioElement<GridProps> {
 	readonly _markersShown: Writable<MicrioImage[]> = writable<MicrioImage[]>([])
 
 	#history: Models.Grid.GridHistory[] = []
-	#depth: Writable<number> = writable<number>(0)
 
 	/** @internal */
 	_aniDurationIn = 1
@@ -535,22 +534,20 @@ export class Grid extends MicrioElement<GridProps> {
 
 	#savePreviousLayout(): void {
 		const byId = new Map(this._current.map((i) => [i.id, i] as const))
-		this.#depth.set(
-			this.#history.push({
-				layout: this.#currentLayout.map((e) =>
-					!e.id || e.empty
-						? { empty: true, size: e.size }
-						: {
-								id: e.id,
-								view: byId.get(e.id)?.state.$view,
-								size: this.#cellSizes.get(e.id) ?? e.size,
-							},
-				),
-				horizontal: this.#isHorizontal,
-				columns: this.#currentColumns,
-				view: this.image.camera.getView(),
-			}),
-		)
+		this.#history.push({
+			layout: this.#currentLayout.map((e) =>
+				!e.id || e.empty
+					? { empty: true, size: e.size }
+					: {
+							id: e.id,
+							view: byId.get(e.id)?.state.$view,
+							size: this.#cellSizes.get(e.id) ?? e.size,
+						},
+			),
+			horizontal: this.#isHorizontal,
+			columns: this.#currentColumns,
+			view: this.image.camera.getView(),
+		})
 	}
 
 	/** Set the grid to display the given images, arranging them into a CSS grid.
@@ -651,7 +648,6 @@ export class Grid extends MicrioElement<GridProps> {
 			this.#removeImages(this._images.filter((i) => !imageEntries.find((n) => n.id === i.id)))
 			this.#printGrid(images, {
 				horizontal: opts.horizontal,
-				keepGrid: opts.keepGrid,
 				scale: opts.scale,
 				columns: opts.columns,
 			})
@@ -842,7 +838,6 @@ export class Grid extends MicrioElement<GridProps> {
 		images: Models.Grid.GridEntry[],
 		opts: {
 			horizontal?: boolean
-			keepGrid?: boolean
 			scale?: number
 			columns?: number
 		},
@@ -872,12 +867,8 @@ export class Grid extends MicrioElement<GridProps> {
 				tile.classList.add('grid-empty')
 				this.#emptyTiles.push(tile)
 			} else {
-				let btn = this._buttons.get(i.id)
-				if (!btn) {
-					btn = createElement('button')
-					this._buttons.set(i.id, btn)
-				}
-				tile = btn
+				tile = createElement('button')
+				this._buttons.set(i.id, tile)
 				tile.dataset.id = i.id
 				// The tiles are keyboard focus targets (`keyboard.ts` moves focus between them),
 				// so they need a name: without one every cell reads as just "button".
@@ -1163,7 +1154,7 @@ export class Grid extends MicrioElement<GridProps> {
 			horizontal: state !== undefined ? state.horizontal : false,
 			columns: state?.columns,
 		}).then((i) => {
-			this.#depth.set((this.#history.length = 0))
+			this.#history.length = 0
 			this.micrio.current.set(this.image)
 			return i
 		})
@@ -1198,7 +1189,6 @@ export class Grid extends MicrioElement<GridProps> {
 			return
 		}
 
-		this.#depth.set(this.#history.length)
 		this.micrio.current.set(this.image)
 
 		const focussed = this.$focussed

@@ -17,6 +17,7 @@ const LEFT_RIGHT_SIDE_VERTICES = GRID_ROWS * 2
 const SIDE_VERTEX_COUNT = TOP_BOTTOM_SIDE_VERTICES * 2 + LEFT_RIGHT_SIDE_VERTICES * 2
 const TOTAL_VERTEX_COUNT = FACE_VERTEX_COUNT * 2 + SIDE_VERTEX_COUNT
 
+/** @internal */
 export class CoverMesh extends PaperMesh {
 	readonly _coverThickness: number
 	readonly _coverScale: number

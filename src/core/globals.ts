@@ -32,8 +32,8 @@ function getMicrioTLD(): string {
 	return 'micr.io'
 }
 
-/** The active Micrio top-level domain (`micr.io`, `micrio.net`, or `micrio.dev`). @internal */
-export const MICRIO_TLD: string = getMicrioTLD()
+/** The active Micrio top-level domain (`micr.io`, `micrio.net`, or `micrio.dev`). */
+const MICRIO_TLD: string = getMicrioTLD()
 
 /** Base URL for the viewer data API (info.json, album JSON, spaces JSON). @internal */
 export const VIEWER_BASE = `https://viewer.${MICRIO_TLD}/`

@@ -13,7 +13,6 @@
 		"stripInternal": true,
 		"paths": {
 			"$types/*": ["./src/types/*"],
-			"$engine/*": ["./src/engine/*"],
 			"$core/*": ["./src/core/*"],
 			"$media/*": ["./src/media/*"],
 			"$ui/*": ["./src/ui/*"],

@@ -4,6 +4,7 @@ import type { PaperMesh } from './paper-mesh'
 import { CoverMesh } from './cover-mesh'
 import { GRID_COLS, GRID_ROWS, VERTEX_COUNT } from './paper-mesh'
 
+/** @internal */
 export interface UvWorldResult {
 	/** Interpolated world-space position on the deformed mesh. */
 	_point: Vec3
@@ -20,6 +21,7 @@ export interface UvWorldResult {
  * its native aspect ratio. `uMin`/`vMin` are the lower-left corner and
  * `fU`/`fV` the fraction of the page's u/v range the texture occupies. A region
  * of `(0, 0, 1, 1)` stretches the texture over the whole page.
+ * @internal
  */
 export interface TexRegion {
 	uMin: number
@@ -186,6 +188,7 @@ function interpolateMesh(
  * image is stretched over the whole page.
  *
  * Returns null when (u, v) falls outside [0, 1].
+ * @internal
  */
 export function uvToWorldPosition(
 	mesh: PaperMesh,
@@ -211,6 +214,7 @@ export function uvToWorldPosition(
 /**
  * Like `uvToWorldPosition` but returns only the interpolated world-space
  * position, skipping the surface normal and tangent computation.
+ * @internal
  */
 export function sampleMeshPosition(
 	mesh: PaperMesh,
@@ -230,6 +234,7 @@ export function sampleMeshPosition(
  * Projects a world-space point through the given view-projection matrix to CSS
  * pixel coordinates relative to the canvas top-left. Returns null when the point
  * is behind the camera.
+ * @internal
  */
 export function projectWorldToScreen(
 	point: Vec3,
@@ -257,6 +262,7 @@ export function projectWorldToScreen(
  * Samples an image's UV quad on a `steps × steps` grid, projects each sample to
  * screen coordinates, and returns `[minU, minV, spanU, spanV]` of the samples
  * inside the viewport (or `null` when none are visible). Zero per-sample allocations.
+ * @internal
  */
 export function computeVisibleUvBounds(
 	mesh: PaperMesh,

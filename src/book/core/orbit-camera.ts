@@ -1,6 +1,60 @@
 import { Vec3 } from './vec3'
 import { Mat4 } from '$render/mat'
 
+/** Writes a right-handed look-at view matrix into `out`. @internal */
+export function lookAtMat4(
+	out: Mat4,
+	eyeX: number,
+	eyeY: number,
+	eyeZ: number,
+	centerX: number,
+	centerY: number,
+	centerZ: number,
+	upX: number,
+	upY: number,
+	upZ: number,
+): void {
+	const a = out.arr
+
+	let fx = centerX - eyeX,
+		fy = centerY - eyeY,
+		fz = centerZ - eyeZ
+	const fl = Math.hypot(fx, fy, fz) || 1
+	fx /= fl
+	fy /= fl
+	fz /= fl
+
+	let sx = fy * upZ - fz * upY
+	let sy = fz * upX - fx * upZ
+	let sz = fx * upY - fy * upX
+	const sl = Math.hypot(sx, sy, sz) || 1
+	sx /= sl
+	sy /= sl
+	sz /= sl
+
+	const ux = sy * fz - sz * fy
+	const uy = sz * fx - sx * fz
+	const uz = sx * fy - sy * fx
+
+	a[0] = sx
+	a[1] = ux
+	a[2] = -fx
+	a[3] = 0
+	a[4] = sy
+	a[5] = uy
+	a[6] = -fy
+	a[7] = 0
+	a[8] = sz
+	a[9] = uz
+	a[10] = -fz
+	a[11] = 0
+	a[12] = -(sx * eyeX + sy * eyeY + sz * eyeZ)
+	a[13] = -(ux * eyeX + uy * eyeY + uz * eyeZ)
+	a[14] = fx * eyeX + fy * eyeY + fz * eyeZ
+	a[15] = 1
+}
+
+/** @internal */
 export class OrbitCamera {
 	_theta: number = Math.PI * 0.4
 	_phi: number = Math.PI * 0.25
@@ -154,7 +208,7 @@ export class OrbitCamera {
 	_getViewMatrix(): Mat4 {
 		const eye = this._getEye()
 		const view = new Mat4()
-		view._lookAt(eye._x, eye._y, eye._z, this._target._x, this._target._y, this._target._z, 0, 1, 0)
+		lookAtMat4(view, eye._x, eye._y, eye._z, this._target._x, this._target._y, this._target._z, 0, 1, 0)
 		return view
 	}
 

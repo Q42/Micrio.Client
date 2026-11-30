@@ -10,11 +10,13 @@ import {
 } from './mesh-utils'
 
 import { DEFAULT_ASPECT } from '../core/settings'
+/** @internal */
 export { GRID_COLS, GRID_ROWS, VERTEX_COUNT } from '../core/settings'
 
 /** Canonical dedupe key for an undirected edge between vertices `a` and `b`. */
 const key = (a: number, b: number): string => (a < b ? `${a}-${b}` : `${b}-${a}`)
 
+/** @internal */
 export class PaperMesh {
 	_restPositions: Float32Array
 	_positions: Float32Array

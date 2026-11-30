@@ -4,12 +4,14 @@ import { MicrioImage } from '$core/image'
 import { DataLoader } from '$utils/dataLoader'
 import { deepCopy } from '$utils/object'
 
+/** @internal */
 export interface MicrioSplitLink {
 	micrioId: string
 	markerId?: string
 	follows?: boolean
 }
 
+/** @internal */
 export function parseSplitLink(raw?: string): MicrioSplitLink | undefined {
 	if (!raw) {
 		return undefined
@@ -37,14 +39,17 @@ const splits = new Map<MicrioImage, SplitState>()
 /** Deferred canvas releases, keyed by timer handle -> owning element, so teardown only cancels its own. @internal */
 const pendingReleases = new Map<ReturnType<typeof globalThis.setTimeout>, HTMLMicrioElement>()
 
+/** @internal */
 export function hasSplit(primary: MicrioImage): boolean {
 	return splits.has(primary)
 }
 
+/** @internal */
 export function getSplitSecondary(primary: MicrioImage): MicrioImage | undefined {
 	return splits.get(primary)?.secondary
 }
 
+/** @internal */
 export function isSplitSecondary(image: MicrioImage): boolean {
 	for (const s of splits.values()) {
 		if (s.secondary === image) {
@@ -62,6 +67,7 @@ function isHorizontalSplit(micrio: HTMLMicrioElement, primary: MicrioImage): boo
 	return micrio.canvas.viewport.portrait && primary.$settings.splitScreenHorizontal === true
 }
 
+/** @internal */
 export async function openSplit(
 	micrio: HTMLMicrioElement,
 	primary: MicrioImage,
@@ -138,6 +144,7 @@ export async function openSplit(
 	micrio.events._dispatch('splitscreen-start', secondary)
 }
 
+/** @internal */
 export function closeSplit(
 	micrio: HTMLMicrioElement,
 	primary: MicrioImage,
@@ -174,6 +181,7 @@ export function closeSplit(
 	micrio.events._dispatch('splitscreen-stop', state.secondary)
 }
 
+/** @internal */
 export function closeAllSplits(micrio: HTMLMicrioElement, immediate = false): void {
 	for (const [p, state] of splits) {
 		if (state.micrio === micrio) {

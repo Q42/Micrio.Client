@@ -153,6 +153,7 @@ export class Gallery {
 
 	#parent: MicrioImage | null = null
 
+	/** @internal */
 	readonly _items: Models.ImageInfo.ImageInfo[]
 
 	/** Max width for the virtual container canvas (switch/omni galleries). */

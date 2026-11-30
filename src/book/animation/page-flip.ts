@@ -35,6 +35,7 @@ const IDLE_SLOT: AnimSlot = {
 	_grabRowOffset: 0,
 }
 
+/** @internal */
 export class PageFlipAnimator {
 	_hardCoverPages = new Set<number>()
 

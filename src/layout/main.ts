@@ -102,8 +102,6 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	#layers = [
-		'audio',
-		'media',
 		'logo',
 		'orgLogo',
 		'details',
@@ -214,8 +212,6 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			}
 			this.#dataUnsubs.clear()
 		})
-
-		this._provide('mediaPaused', writable<boolean>(false))
 
 		const onlyMarkers = micrio.dataset.ui === 'markers'
 		if (onlyMarkers) {
@@ -421,10 +417,6 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		} else {
 			this.#destroyAudio()
 		}
-
-		this.#show('media', Boolean(videoSrc) && Boolean($info), () => {
-			return createElement('div')
-		})
 
 		this.#show('logo', showLogo, () => createElement('micrio-logo'))
 

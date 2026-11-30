@@ -81,36 +81,12 @@ interface BlurVUniformLocations {
 	_weights: WebGLUniformLocation | null
 }
 
+/** @internal */
 export class PaperRenderer {
 	#gl: WebGL2RenderingContext
 
 	#paperProgram!: WebGLProgram
-
-	#paperULoc: PaperUniformLocations = {
-		_viewProj: null,
-		_lightDir: null,
-		_ambientColor: null,
-		_lightColor: null,
-		_frontColor: null,
-		_backColor: null,
-		_frontTexture: null,
-		_backTexture: null,
-		_frontHiResA: null,
-		_frontHiResB: null,
-		_backHiResA: null,
-		_backHiResB: null,
-		_frontBlendA: null,
-		_frontBlendB: null,
-		_backBlendA: null,
-		_backBlendB: null,
-		_numPointLights: null,
-		_pointLightPos: null,
-		_pointLightColor: null,
-		_pointLightIntensity: null,
-		_frontRegion: null,
-		_backRegion: null,
-		_seeThrough: null,
-	}
+	#paperULoc!: PaperUniformLocations
 
 	#meshDatas: MeshData[] = []
 
@@ -146,24 +122,10 @@ export class PaperRenderer {
 	#canvas: HTMLCanvasElement
 
 	#blurHProgram!: WebGLProgram
-	#blurHULoc: BlurHUniformLocations = {
-		_sceneTex: null,
-		_texelSize: null,
-		_blurRadius: null,
-		_weights: null,
-	}
+	#blurHULoc!: BlurHUniformLocations
 
 	#blurVProgram!: WebGLProgram
-	#blurVULoc: BlurVUniformLocations = {
-		_blurTex: null,
-		_sharpTex: null,
-		_texelSize: null,
-		_focusCenter: null,
-		_focusWidth: null,
-		_blurRadius: null,
-		_blurFalloff: null,
-		_weights: null,
-	}
+	#blurVULoc!: BlurVUniformLocations
 
 	#quadVAO!: WebGLVertexArrayObject
 	#quadVBO: WebGLBuffer | null = null
@@ -206,29 +168,31 @@ export class PaperRenderer {
 
 		const getUniform = (t: string, p: WebGLProgram = this.#paperProgram) => gl.getUniformLocation(p, t)
 
-		this.#paperULoc._viewProj = getUniform('a')
-		this.#paperULoc._lightDir = getUniform('A')
-		this.#paperULoc._ambientColor = getUniform('B')
-		this.#paperULoc._lightColor = getUniform('C')
-		this.#paperULoc._frontColor = getUniform('D')
-		this.#paperULoc._backColor = getUniform('E')
-		this.#paperULoc._frontTexture = getUniform('F')
-		this.#paperULoc._backTexture = getUniform('G')
-		this.#paperULoc._frontHiResA = getUniform('H')
-		this.#paperULoc._frontHiResB = getUniform('I')
-		this.#paperULoc._backHiResA = getUniform('J')
-		this.#paperULoc._backHiResB = getUniform('K')
-		this.#paperULoc._frontBlendA = getUniform('L')
-		this.#paperULoc._frontBlendB = getUniform('M')
-		this.#paperULoc._backBlendA = getUniform('N')
-		this.#paperULoc._backBlendB = getUniform('O')
-		this.#paperULoc._numPointLights = getUniform('P')
-		this.#paperULoc._pointLightPos = getUniform('Q[0]')
-		this.#paperULoc._pointLightColor = getUniform('R[0]')
-		this.#paperULoc._pointLightIntensity = getUniform('S[0]')
-		this.#paperULoc._frontRegion = getUniform('T')
-		this.#paperULoc._backRegion = getUniform('U')
-		this.#paperULoc._seeThrough = getUniform('V')
+		this.#paperULoc = {
+			_viewProj: getUniform('a'),
+			_lightDir: getUniform('A'),
+			_ambientColor: getUniform('B'),
+			_lightColor: getUniform('C'),
+			_frontColor: getUniform('D'),
+			_backColor: getUniform('E'),
+			_frontTexture: getUniform('F'),
+			_backTexture: getUniform('G'),
+			_frontHiResA: getUniform('H'),
+			_frontHiResB: getUniform('I'),
+			_backHiResA: getUniform('J'),
+			_backHiResB: getUniform('K'),
+			_frontBlendA: getUniform('L'),
+			_frontBlendB: getUniform('M'),
+			_backBlendA: getUniform('N'),
+			_backBlendB: getUniform('O'),
+			_numPointLights: getUniform('P'),
+			_pointLightPos: getUniform('Q[0]'),
+			_pointLightColor: getUniform('R[0]'),
+			_pointLightIntensity: getUniform('S[0]'),
+			_frontRegion: getUniform('T'),
+			_backRegion: getUniform('U'),
+			_seeThrough: getUniform('V'),
+		}
 
 		this.#meshDatas = meshes.map((m, i) => this.#createMeshData(m, i))
 
@@ -271,23 +235,27 @@ export class PaperRenderer {
 		gl.uniform1i(this.#paperULoc._backHiResB, 5)
 
 		this.#blurHProgram = createGLProgram(gl, fullscreenVertSrc, blurHFragSrc)
-		this.#blurHULoc._sceneTex = getUniform('A', this.#blurHProgram)
-		this.#blurHULoc._texelSize = getUniform('B', this.#blurHProgram)
-		this.#blurHULoc._blurRadius = getUniform('C', this.#blurHProgram)
-		this.#blurHULoc._weights = getUniform('D[0]', this.#blurHProgram)
+		this.#blurHULoc = {
+			_sceneTex: getUniform('A', this.#blurHProgram),
+			_texelSize: getUniform('B', this.#blurHProgram),
+			_blurRadius: getUniform('C', this.#blurHProgram),
+			_weights: getUniform('D[0]', this.#blurHProgram),
+		}
 		gl.useProgram(this.#blurHProgram)
 		gl.uniform1i(this.#blurHULoc._sceneTex, 0)
 		gl.uniform1fv(this.#blurHULoc._weights, this.#blurWeights)
 
 		this.#blurVProgram = createGLProgram(gl, fullscreenVertSrc, blurVFragSrc)
-		this.#blurVULoc._blurTex = getUniform('A', this.#blurVProgram)
-		this.#blurVULoc._sharpTex = getUniform('B', this.#blurVProgram)
-		this.#blurVULoc._texelSize = getUniform('C', this.#blurVProgram)
-		this.#blurVULoc._focusCenter = getUniform('D', this.#blurVProgram)
-		this.#blurVULoc._focusWidth = getUniform('E', this.#blurVProgram)
-		this.#blurVULoc._blurRadius = getUniform('F', this.#blurVProgram)
-		this.#blurVULoc._blurFalloff = getUniform('G', this.#blurVProgram)
-		this.#blurVULoc._weights = getUniform('H[0]', this.#blurVProgram)
+		this.#blurVULoc = {
+			_blurTex: getUniform('A', this.#blurVProgram),
+			_sharpTex: getUniform('B', this.#blurVProgram),
+			_texelSize: getUniform('C', this.#blurVProgram),
+			_focusCenter: getUniform('D', this.#blurVProgram),
+			_focusWidth: getUniform('E', this.#blurVProgram),
+			_blurRadius: getUniform('F', this.#blurVProgram),
+			_blurFalloff: getUniform('G', this.#blurVProgram),
+			_weights: getUniform('H[0]', this.#blurVProgram),
+		}
 		gl.useProgram(this.#blurVProgram)
 		gl.uniform1i(this.#blurVULoc._blurTex, 0)
 		gl.uniform1i(this.#blurVULoc._sharpTex, 1)

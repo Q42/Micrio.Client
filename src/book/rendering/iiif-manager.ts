@@ -39,6 +39,7 @@ interface PageSideState {
 	_retries: number
 }
 
+/** @internal */
 export class IIIFTextureManager {
 	/** Set by the host so the manager can request a redraw when it has something new to show. */
 	_onRequestFrame: (() => void) | null = null

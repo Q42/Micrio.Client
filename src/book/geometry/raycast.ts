@@ -1,6 +1,7 @@
 import { Vec3 } from '../core/vec3'
 import type { PaperMesh } from './paper-mesh'
 
+/** @internal */
 export interface RayHit {
 	_t: number
 	_point: Vec3
@@ -9,6 +10,7 @@ export interface RayHit {
 	_v: number
 }
 
+/** @internal */
 export function rayIntersectMeshes(meshes: readonly PaperMesh[], origin: Vec3, direction: Vec3): RayHit | null {
 	let closestT = Infinity
 	let bestMeshIndex = -1

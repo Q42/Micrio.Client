@@ -6,6 +6,7 @@ interface PointerState {
 	_clientY: number
 }
 
+/** @internal */
 export class InputHandler {
 	#canvas: HTMLCanvasElement
 	#camera: OrbitCamera
