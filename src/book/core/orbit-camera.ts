@@ -69,7 +69,7 @@ export class OrbitCamera {
 	_rotateSpeed = 0.005
 	_zoomSpeed = 0.003
 
-	_minRadius = 0.6
+	_minRadius = 0.3
 	_maxRadius = 5
 
 	_panBoundsMin: Vec3 | null = null
@@ -83,6 +83,23 @@ export class OrbitCamera {
 	_canPanDown = true
 
 	_manualZoomActive = false
+
+	/** Last settled rest target & radius captured by `_clampViewport` at full book view,
+	 *  so `_resetZoom()` flies directly to the perspective-centered fit with no post-flight jump. */
+	#restTarget: Vec3 = new Vec3(0, 0, 0)
+	#restRadius: number | null = null
+
+	/** Active programmatic camera flight (`flyToView` / `flyToFullView`), cancelled on user input. */
+	#flight: {
+		startPhi: number
+		startRadius: number
+		startTarget: Vec3
+		endPhi: number
+		endRadius: number
+		endTarget: Vec3
+		elapsed: number
+		duration: number
+	} | null = null
 
 	_isZoomedIn(): boolean {
 		return this._canPanLeft || this._canPanRight || this._canPanUp || this._canPanDown
@@ -124,8 +141,13 @@ export class OrbitCamera {
 	}
 
 	_setCanvasSize(w: number, h: number): void {
-		this.#canvasW = 0 | w
-		this.#canvasH = 0 | h
+		const nw = 0 | w
+		const nh = 0 | h
+		if (nw !== this.#canvasW || nh !== this.#canvasH) {
+			this.#canvasW = nw
+			this.#canvasH = nh
+			this.#restRadius = null
+		}
 	}
 
 	_initContainRadius(bounds: { minX: number; maxX: number; minZ: number; maxZ: number }, margin: number): void {
@@ -141,17 +163,87 @@ export class OrbitCamera {
 		this._maxRadius = Math.max(rW, rH, this._minRadius)
 		this._radius = this._maxRadius
 		this.#targetRadius = this._maxRadius
+		this.#restRadius = this._maxRadius
+		this.#restTarget._set(0, 0, 0)
 		this._snap()
 	}
 
 	_snap(): void {
+		this.#flight = null
 		this.#targetTheta = this._theta
 		this.#targetPhi = this._phi
 		this.#targetRadius = this._radius
 		this.#targetTarget._copy(this._target)
 	}
 
+	_isFlying(): boolean {
+		return this.#flight !== null
+	}
+
+	_cancelFlight(): void {
+		if (!this.#flight) {
+			return
+		}
+		this.#flight = null
+		this.#targetPhi = this._phi
+		this.#targetRadius = this._radius
+		this.#targetTarget._copy(this._target)
+	}
+
+	/** Starts a smooth eased camera flight to `(target, radius, phi)` over `duration` seconds. */
+	_flyTo(target: Vec3, radius: number, phi: number, duration = 0.65, manualZoom = true): void {
+		const clampedRadius = Math.max(this._minRadius, Math.min(this._maxRadius, radius))
+		const endTarget = target._clone()
+		if (this._panBoundsMin && this._panBoundsMax) {
+			endTarget._x = Math.max(this._panBoundsMin._x, Math.min(this._panBoundsMax._x, endTarget._x))
+			endTarget._y = Math.max(this._panBoundsMin._y, Math.min(this._panBoundsMax._y, endTarget._y))
+			endTarget._z = Math.max(this._panBoundsMin._z, Math.min(this._panBoundsMax._z, endTarget._z))
+		}
+		this._manualZoomActive = manualZoom
+		this.#targetTarget._copy(endTarget)
+		this.#targetRadius = clampedRadius
+		this.#targetPhi = phi
+
+		if (duration <= 0) {
+			this.#flight = null
+			this._target._copy(endTarget)
+			this._radius = clampedRadius
+			this._phi = phi
+			return
+		}
+
+		this.#flight = {
+			startPhi: this._phi,
+			startRadius: this._radius,
+			startTarget: this._target._clone(),
+			endPhi: phi,
+			endRadius: clampedRadius,
+			endTarget,
+			elapsed: 0,
+			duration,
+		}
+	}
+
 	_update(dt: number): void {
+		if (this.#flight) {
+			const f = this.#flight
+			f.elapsed += dt
+			const p = Math.min(1, f.elapsed / Math.max(1e-4, f.duration))
+			// Smooth cubic ease-in-out
+			const e = p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2
+			this._phi = f.startPhi + (f.endPhi - f.startPhi) * e
+			this._radius = f.startRadius + (f.endRadius - f.startRadius) * e
+			this._target._x = f.startTarget._x + (f.endTarget._x - f.startTarget._x) * e
+			this._target._y = f.startTarget._y + (f.endTarget._y - f.startTarget._y) * e
+			this._target._z = f.startTarget._z + (f.endTarget._z - f.startTarget._z) * e
+			if (p >= 1) {
+				this.#flight = null
+			}
+			// Keep theta smoothing responsive if user rotates during flight
+			const t = 1 - Math.exp(-24 * dt)
+			this._theta += (this.#targetTheta - this._theta) * t
+			return
+		}
 		const speed = 24
 		const t = 1 - Math.exp(-speed * dt)
 		this._theta += (this.#targetTheta - this._theta) * t
@@ -167,6 +259,9 @@ export class OrbitCamera {
 	}
 
 	_isMoving(): boolean {
+		if (this.#flight) {
+			return true
+		}
 		const eps = 1e-6
 		return (
 			Math.abs(this.#targetTheta - this._theta) > eps ||
@@ -224,6 +319,7 @@ export class OrbitCamera {
 	}
 
 	_rotate(deltaTheta: number, deltaPhi: number, clampPhi = true): void {
+		this._cancelFlight()
 		this.#targetTheta += deltaTheta * this._rotateSpeed
 		this.#targetPhi += deltaPhi * this._rotateSpeed
 		if (clampPhi) {
@@ -241,6 +337,7 @@ export class OrbitCamera {
 		const quarter = Math.PI / 2
 		const snapped = Math.round(this.#targetTheta / quarter) * quarter
 		this.#targetTheta = snapped + direction * quarter
+		this.#restRadius = null
 	}
 
 	_getPickRay(screenX: number, screenY: number): { origin: Vec3; direction: Vec3 } {
@@ -263,14 +360,12 @@ export class OrbitCamera {
 		}
 	}
 
-	_resetZoom(defaultPhi: number): void {
-		this._manualZoomActive = false
-		this.#targetRadius = this._maxRadius
-		this.#targetTarget._set(0, 0, 0)
-		this.#targetPhi = defaultPhi
+	_resetZoom(defaultPhi: number, duration = 0.55): void {
+		this._flyTo(this.#restTarget, this.#restRadius ?? this._maxRadius, defaultPhi, duration, false)
 	}
 
 	_zoom(delta: number, hitPoint?: Vec3): void {
+		this._cancelFlight()
 		const oldRadius = this.#targetRadius
 		this.#targetRadius += delta * this._zoomSpeed
 		this.#targetRadius = Math.max(this._minRadius, this.#targetRadius)
@@ -301,6 +396,7 @@ export class OrbitCamera {
 	}
 
 	_pan(deltaX: number, deltaY: number): void {
+		this._cancelFlight()
 		if (!this._canPanLeft && !this._canPanRight && !this._canPanUp && !this._canPanDown) {
 			return
 		}
@@ -383,6 +479,16 @@ export class OrbitCamera {
 		const rH = limitH > 0 && boxH > 0 ? (this._radius * boxH) / (limitH * safetyFactor) : this._minRadius
 		this._maxRadius = Math.max(rW, rH, this._minRadius)
 
+		// Do not override programmatic flight targets mid-animation; only track live `_maxRadius`
+		// when no settled rest pose was recorded yet (e.g. after a resize or 90° rotation while zoomed in).
+		if (this.#flight) {
+			if (!this._manualZoomActive && !this._freeCamMode && this.#restRadius === null) {
+				this.#flight.endRadius = this._maxRadius
+				this.#targetRadius = this._maxRadius
+			}
+			return
+		}
+
 		if (!this._manualZoomActive && !this._freeCamMode) {
 			this.#targetRadius = this._maxRadius
 		}
@@ -460,5 +566,10 @@ export class OrbitCamera {
 			this.#targetTarget._add(new Vec3(up._x * dUp, up._y * dUp, up._z * dUp))
 		}
 		this.#clampTargetTarget()
+
+		if (!this._manualZoomActive && !this._freeCamMode) {
+			this.#restTarget._copy(this.#targetTarget)
+			this.#restRadius = this._maxRadius
+		}
 	}
 }

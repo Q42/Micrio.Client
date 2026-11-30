@@ -114,9 +114,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		const gridAction = data._meta?.gridAction
 		const { gridEffect } = data
 
-		// For 3d books, no camera animations
-		const isBook3d = micrio.$current?.album?.info?.type === 'book3d'
-		let view = isBook3d ? undefined : marker.view
+		let { view } = marker
 
 		// Derive marker view from video tour
 		if (marker.videoTour) {

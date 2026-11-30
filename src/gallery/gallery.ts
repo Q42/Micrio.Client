@@ -650,10 +650,14 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		}))
 		micrio.events.unhookScroll()
 		micrio.events.unhookPinch()
+		for (const img of this.#images) {
+			book3d._hookImageBook3d(img)
+		}
 		parent.camera._zoomOverride = (n: number) => {
 			book3d.zoom(n)
 		}
 		parent.camera._isZoomedInOverride = () => book3d.isZoomedIn()
+		parent.camera._flyToFullViewOverride = (opts) => book3d.flyToFullView(opts)
 		void this.#book3d._ready.then(() => {
 			// A late resolve after the gallery was removed must not touch a torn-down parent.
 			if (!this.isConnected) {

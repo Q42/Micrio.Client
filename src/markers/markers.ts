@@ -547,15 +547,19 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 							}
 							const w = Math.min(1, view[2])
 							const h = Math.min(1, view[3])
-							const hh = h / 2,
-								hw = w / 2
-							const cx = Math.max(hw, Math.min(1 - hw, view[0] + hw))
-							const cy = Math.max(hh, Math.min(1 - hh, view[1] + hh))
-							image.camera
-								.flyToView([cx - hw, cy - hh, w, h] as Models.Camera.View, {
-									speed: image.$settings._markers?.zoomOutAfterCloseSpeed,
-								})
-								.catch(() => {})
+							if (image.camera._flyToFullViewOverride && w >= 0.99 && h >= 0.99) {
+								image.camera.flyToFullView().catch(() => {})
+							} else {
+								const hh = h / 2,
+									hw = w / 2
+								const cx = Math.max(hw, Math.min(1 - hw, view[0] + hw))
+								const cy = Math.max(hh, Math.min(1 - hh, view[1] + hh))
+								image.camera
+									.flyToView([cx - hw, cy - hh, w, h] as Models.Camera.View, {
+										speed: image.$settings._markers?.zoomOutAfterCloseSpeed,
+									})
+									.catch(() => {})
+							}
 							image._openedView = undefined
 							wasVideoTour = false
 						}, delay)

@@ -332,13 +332,98 @@ export class BookViewer {
 		this.#requestFrame()
 	}
 
+	/** Smoothly flies the 3D book camera to frame a normalized viewport `[x, y, w, h]` on `imageId`. */
+	flyToView(imageId: string, view: Models.Camera.View, opts?: Models.Camera.AnimationOptions): Promise<void> {
+		if (this.#stopped || this.#camera === undefined || this.#renderer === undefined || view.length < 4) {
+			return Promise.resolve()
+		}
+		const x0 = Math.max(0, Math.min(1, view[0]))
+		const y0 = Math.max(0, Math.min(1, view[1]))
+		const x1 = Math.max(x0 + 0.01, Math.min(1, view[0] + view[2]))
+		const y1 = Math.max(y0 + 0.01, Math.min(1, view[1] + view[3]))
+		const cu = (x0 + x1) / 2
+		const cv = (y0 + y1) / 2
+
+		const centerCtx = this.#resolveTextureContext(imageId, cu, cv)
+		const tlCtx = this.#resolveTextureContext(imageId, x0, y0)
+		const trCtx = this.#resolveTextureContext(imageId, x1, y0)
+		const blCtx = this.#resolveTextureContext(imageId, x0, y1)
+		const brCtx = this.#resolveTextureContext(imageId, x1, y1)
+		if (!centerCtx || !tlCtx || !trCtx || !blCtx || !brCtx) {
+			return Promise.resolve()
+		}
+
+		const center = centerCtx.result._point
+		const corners = [tlCtx.result._point, trCtx.result._point, blCtx.result._point, brCtx.result._point]
+
+		// Measure viewport extents along the camera's current horizontal (right) and vertical (upXZ) axes
+		// so framing stays accurate even when the book is rotated by 90° increments.
+		const theta = this.#camera._theta
+		const rx = Math.cos(theta)
+		const rz = -Math.sin(theta)
+		const ux = -Math.sin(theta)
+		const uz = -Math.cos(theta)
+		let minR = Infinity
+		let maxR = -Infinity
+		let minU = Infinity
+		let maxU = -Infinity
+		for (const p of corners) {
+			const dx = p._x - center._x
+			const dz = p._z - center._z
+			const projR = dx * rx + dz * rz
+			const projU = dx * ux + dz * uz
+			if (projR < minR) {
+				minR = projR
+			}
+			if (projR > maxR) {
+				maxR = projR
+			}
+			if (projU < minU) {
+				minU = projU
+			}
+			if (projU > maxU) {
+				maxU = projU
+			}
+		}
+
+		const boxW = Math.max(0.05, maxR - minR)
+		const boxH = Math.max(0.05, maxU - minU)
+		const canvasSize = this.#renderer._getCanvasSize()
+		const aspect = canvasSize.width / Math.max(1, canvasSize.height)
+		const halfTan = Math.tan(this.#camera._fov / 2)
+		const padding = 1.06
+		const rW = (boxW * padding) / (2 * halfTan * Math.max(0.1, aspect))
+		const rH = (boxH * padding) / (2 * halfTan)
+		const radius = Math.max(this.#camera._minRadius, Math.min(this.#camera._maxRadius, Math.max(rW, rH)))
+
+		const range = Math.max(1e-4, this.#camera._maxRadius - this.#camera._minRadius)
+		const zoomRatio = Math.max(0, Math.min(1, 1 - (radius - this.#camera._minRadius) / range))
+		const targetPhi = DEFAULT_CAMERA_PHI + zoomRatio * (Math.PI * 0.49 - DEFAULT_CAMERA_PHI)
+		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.65
+		const manualZoom = radius < this.#camera._maxRadius - 1e-4
+
+		this.#flushZoomOutWaiters()
+		this.#camera._flyTo(center, radius, targetPhi, durationSec, manualZoom)
+		this.#requestFrame()
+		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
+	}
+
 	/** Smoothly zooms the book camera back to the full fit view. Resolves once settled. */
-	flyToFullView(): Promise<void> {
+	flyToFullView(opts?: Models.Camera.AnimationOptions): Promise<void> {
 		if (this.#stopped || this.#camera === undefined || !this.isZoomedIn()) {
 			return Promise.resolve()
 		}
-		this.#camera._resetZoom(DEFAULT_CAMERA_PHI)
+		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.55
+		this.#flushZoomOutWaiters()
+		this.#camera._resetZoom(DEFAULT_CAMERA_PHI, durationSec)
 		this.#requestFrame()
+		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
+	}
+
+	#awaitFlight(timeoutMs: number): Promise<void> {
+		if (!this.#camera._isFlying()) {
+			return Promise.resolve()
+		}
 		return new Promise<void>((resolve) => {
 			const waiter = {
 				resolve,
@@ -348,7 +433,7 @@ export class BookViewer {
 						this.#zoomOutWaiters.splice(idx, 1)
 					}
 					resolve()
-				}, 1500),
+				}, timeoutMs),
 			}
 			this.#zoomOutWaiters.push(waiter)
 		})
@@ -742,7 +827,8 @@ export class BookViewer {
 		if (!obscured) {
 			const { origin, direction } = this.#camera._getPickRay(screen.x, screen.y)
 			const hit = rayIntersectMeshes(this.#meshes, origin, direction)
-			if (hit) {
+			// Ignore hits against the same page mesh (e.g. a rigid CoverMesh's opposite face).
+			if (hit && hit._meshIndex !== pageIndex) {
 				const tTarget =
 					(world._x - origin._x) * direction._x +
 					(world._y - origin._y) * direction._y +
@@ -1210,6 +1296,10 @@ export class BookViewer {
 			const out = this.#textureToMatrix(img.id, x, y, scale, width, rotX, rotY, rotZ, 0, scaleX, scaleY)
 			return out && out.facing && !out.obscured ? out.matrix : new Float32Array()
 		}
+		img.camera._flyToViewOverride = (view, opts) => this.flyToView(img.id, view, opts)
+		img.camera._flyToCooOverride = (coords, opts) =>
+			this.flyToView(img.id, [Math.max(0, coords[0] - 0.15), Math.max(0, coords[1] - 0.15), 0.3, 0.3], opts)
+		img.camera._flyToFullViewOverride = (opts) => this.flyToFullView(opts)
 	}
 
 	#setupInputCallbacks(): void {
@@ -1565,7 +1655,7 @@ export class BookViewer {
 		}
 		this.#camera._update(dt)
 		this.#updateViewportClamp()
-		if (this.#zoomOutWaiters.length > 0 && !this.#camera._isMoving()) {
+		if (this.#zoomOutWaiters.length > 0 && !this.#camera._isFlying()) {
 			this.#flushZoomOutWaiters()
 		}
 		this.#renderer._render(this.#camera)

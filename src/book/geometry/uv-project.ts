@@ -68,9 +68,10 @@ function interpolateMesh(
 	const uMapped = r.uMin + u * r.fU
 	const vMapped = r.vMin + v * r.fV
 
-	// Single-grid meshes sample the back texture at (1 - u, v) (see paper.frag.glsl),
-	// so a back-side texture coordinate must be un-mirrored to reach the right vertex.
-	const gu = isCover || side === 0 ? uMapped : 1 - uMapped
+	// Back faces sample the texture mirrored in u (PaperMesh in paper.frag.glsl,
+	// CoverMesh via `u = 1 - col / (GRID_COLS - 1)` in cover-mesh.ts), so a back-side
+	// texture coordinate must be un-mirrored to reach the right grid column.
+	const gu = side === 0 ? uMapped : 1 - uMapped
 	const gv = vMapped
 
 	const cx = gu * (GRID_COLS - 1)
@@ -149,9 +150,9 @@ function interpolateMesh(
 	vy *= r.fV
 	vz *= r.fV
 
-	// A back-side texture coordinate on a single-grid mesh is sampled mirrored
-	// (gu = 1 - u), so its u-tangent points the opposite way.
-	if (!isCover && side === 1) {
+	// A back-side texture coordinate is sampled mirrored (gu = 1 - u),
+	// so its u-tangent points in the opposite grid-column direction.
+	if (side === 1) {
 		ux = -ux
 		uy = -uy
 		uz = -uz

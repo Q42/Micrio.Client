@@ -58,6 +58,14 @@ export class Camera {
 				width?: number,
 		  ) => Float32Array)
 		| undefined
+	/** flyToView book3d override @internal */
+	_flyToViewOverride: ((view: Models.Camera.View, opts?: Models.Camera.AnimationOptions) => Promise<void>) | undefined
+	/** flyToCoo book3d override @internal */
+	_flyToCooOverride:
+		| ((coords: Models.Camera.Coords, opts?: Models.Camera.AnimationOptions) => Promise<void>)
+		| undefined
+	/** flyToFullView book3d override @internal */
+	_flyToFullViewOverride: ((opts?: Models.Camera.AnimationOptions) => Promise<void>) | undefined
 
 	readonly #image: MicrioImage
 
@@ -693,6 +701,9 @@ export class Camera {
 			margin?: [number, number]
 		} = {},
 	): Promise<void> {
+		if (this._flyToViewOverride) {
+			return this._flyToViewOverride(view, opts)
+		}
 		return new Promise((ok, abort) => {
 			if (!this.#canvas) {
 				abort(new Error('engine not ready'))
@@ -779,6 +790,9 @@ export class Camera {
 	 * @returns A Promise that resolves when the animation completes.
 	 */
 	flyToFullView(opts: Models.Camera.AnimationOptions = {}): Promise<void> {
+		if (this._flyToFullViewOverride) {
+			return this._flyToFullViewOverride(opts)
+		}
 		return this.flyToCoo([0.5, 0.5, this.getMinScale()], opts)
 	}
 
@@ -801,6 +815,9 @@ export class Camera {
 	 * @returns A Promise that resolves when the animation completes.
 	 */
 	flyToCoo(coords: Models.Camera.Coords, opts: Models.Camera.AnimationOptions = {}): Promise<void> {
+		if (this._flyToCooOverride) {
+			return this._flyToCooOverride(coords, opts)
+		}
 		return new Promise((ok, abort) => {
 			if (!this.#canvas) {
 				abort(new Error('engine not ready'))
