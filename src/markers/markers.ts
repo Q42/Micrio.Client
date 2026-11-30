@@ -90,7 +90,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			const r = image.$settings.clusterMarkerRadius ?? 24
 			const halfR = r / 2
 			const ms = image.$settings._markers
-			const showTitles = Boolean(ms?.showTitles) && !ms?.noTitles && !image.$settings.omni?.sideLabels
+			const showTitles = Boolean(ms?.showTitles) && !ms?.noTitles
 			const omni = image._isOmni ? image.$settings.omni : undefined
 
 			const markerEls = markers.map((m) =>

@@ -51,8 +51,6 @@ export interface OmniOptions {
 	verticalAngle?: number
 	/** Centre X offset. */
 	offsetX?: number
-	/** Put the labels on the side of the object. */
-	sideLabels?: boolean
 	/** Extra settings merged under `omni`, for the settings a test wants to vary. */
 	omni?: Partial<Models.ImageInfo.OmniSettings>
 	/** Bundle version; below `5` `setup` skips the archive load entirely. */
@@ -91,7 +89,6 @@ export function omniFixture(opts: OmniOptions = {}): OmniFixture {
 		verticalAngle: opts.verticalAngle ?? 0,
 		distance: opts.distance ?? 0,
 		offsetX: opts.offsetX ?? 0,
-		...(opts.sideLabels === undefined ? {} : { sideLabels: opts.sideLabels }),
 		...(numLayers > 1
 			? { layers: Array.from({ length: numLayers }, (_, i) => ({ i18n: { en: `Layer ${i + 1}` } })) }
 			: {}),

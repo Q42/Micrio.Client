@@ -71,10 +71,8 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		const markerSettings = image.$settings._markers ?? {}
 		const data = marker.data ?? {}
 		const noTitles =
-			Boolean(markerSettings.noTitles) ||
-			(!markerSettings.showTitles && marker.data?.showTitle === false) ||
-			Boolean(image.$settings.omni?.sideLabels)
-		const noToolTips = /[?&]micrioNoTooltips/.test(location.search) || Boolean(image.$settings.omni?.sideLabels)
+			Boolean(markerSettings.noTitles) || (!markerSettings.showTitles && marker.data?.showTitle === false)
+		const noToolTips = /[?&]micrioNoTooltips/.test(location.search)
 
 		// --- Auto-start tour integration (_markers.autoStartTour) ---
 
