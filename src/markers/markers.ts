@@ -361,12 +361,17 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			const $visible = image.$data?.markers
 			const $focussed = focussed ? get(focussed) : undefined
 			const $gridMarkersShown = gridMarkersShown ? get(gridMarkersShown) : undefined
-			const inactive = grid && $focussed !== image && $gridMarkersShown && $gridMarkersShown.indexOf(image) < 0
+			const gridInactive = Boolean(
+				grid && $focussed !== image && $gridMarkersShown && $gridMarkersShown.indexOf(image) < 0,
+			)
+			const $switching = get(switching)
+			const current = micrio.$current?.id === image.id
+			const switchingOut = $switching || (!grid && micrio.$current !== undefined && !current)
 			const ms = image.$settings._markers ?? {}
 			const showTitles = Boolean(ms.showTitles)
 			const $_lang = get(micrio._lang)
 
-			this.classList.toggle('inactive', Boolean(inactive))
+			this.classList.toggle('inactive', gridInactive || switchingOut)
 			this.classList.toggle('show-titles', showTitles)
 
 			// A running tour hides the layer unless the tour keeps the markers (`keepMarkers`
@@ -380,7 +385,6 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				$tour !== undefined && !keepMarkers && (tourIsMarkerTour ? Boolean(ms.hideMarkersDuringTour) : true),
 			)
 
-			const $switching = get(switching)
 			const spaceRev = get(micrio._spaceRevision)
 			const forceWaypoints = spaceRev !== lastSpaceRev
 			lastSpaceRev = spaceRev
@@ -388,7 +392,6 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			// not enough: the outgoing image's layer stays mounted until its own `_visible`
 			// entry goes, which the layout sync then acts on a frame later — and the
 			// `switching` watcher below would repaint its waypoints in that frame.
-			const current = micrio.$current?.id === image.id
 			if (!$switching && current && micrio.spaceData) {
 				const links = micrio.spaceData.links.filter((l) => l[0] === image.id || l[1] === image.id)
 				const linkIds = new Set(links.map((l) => (l[0] === image.id ? l[1] : l[0])))
@@ -465,7 +468,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				this.#labelSizes.clear()
 			}
 
-			if (inactive) {
+			if (gridInactive) {
 				for (const el of this.#markerEls.values()) {
 					el.remove()
 				}
@@ -481,9 +484,9 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				this.#labelSizes.clear()
 			}
 
-			updateClickableAreas($visible, Boolean(inactive), $_lang, activeLayer)
+			updateClickableAreas($visible, gridInactive, $_lang, activeLayer)
 
-			if (image.$settings.clusterMarkers && !inactive) {
+			if (image.$settings.clusterMarkers && !gridInactive) {
 				updateOverlapped()
 			} else {
 				clearClusters()
@@ -494,6 +497,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 		this._watchLater(image._settings, rebuild)
 		this._watchLater(image.state.layer, rebuild)
 		this._watchLater(switching, rebuild)
+		this._watchLater(micrio.current, rebuild)
 		this._watchLater(micrioState.tour, rebuild)
 		this._watchLater(micrio._spaceRevision, rebuild)
 		if (focussed) {

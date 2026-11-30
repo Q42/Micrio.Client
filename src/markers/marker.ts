@@ -614,8 +614,10 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		 */
 		const clearForLink = () => {
 			// Keep the popup and the camera: the popup is what the linked image shows, and the
-			// tour/camera hand-off continues on the image being opened.
+			// tour/camera hand-off continues on the image being opened. Clear `_openedView` first
+			// so `zoomOutAfterClose` does not fly the outgoing image back out while it crossfades.
 			close(true, true)
+			image._openedView = undefined
 			image.state.marker.set(undefined)
 		}
 
