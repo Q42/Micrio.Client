@@ -27,10 +27,6 @@ import './marker.css'
 
 /** Custom element representing a single interactive marker (default, link, media, or cluster type). */
 class MicrioMarker extends MicrioElement<MarkerProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-marker'
-
-	#props: Partial<MarkerProps> = {}
 	#opened = false
 	#behindCam = false
 	#x = 0
@@ -46,7 +42,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 
 	/** @internal */
 	_onMount() {
-		const { marker, image, forceHidden = false, clusterCount } = this.#props
+		const { marker, image, forceHidden = false, clusterCount } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !image || !marker) {
 			return
@@ -809,14 +805,9 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<MarkerProps>) {
-		Object.assign(this.#props, props)
-	}
-
-	/** @internal */
 	_onDestroy() {
 		clearTimeout(this.#fto)
 	}
 }
 
-customElements.define(MicrioMarker.tag, MicrioMarker)
+customElements.define('micrio-marker', MicrioMarker)

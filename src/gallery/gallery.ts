@@ -10,7 +10,7 @@ import { get, writable } from '$core/store'
 import { Frame } from '$core/frame'
 import { OmniUI } from '$gallery/omni'
 import { SwipeGallery } from '$gallery/swipe'
-import { createElement } from '$utils/dom'
+import { createElement, isEditableTarget } from '$utils/dom'
 import { BookViewer } from '$book/main'
 import '$ui/button'
 
@@ -29,10 +29,6 @@ import './gallery.css'
  * and omni (dial + swipe gesture + layer menu).
  */
 class MicrioGallery extends MicrioElement<GalleryProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-gallery'
-
-	#props: GalleryProps = {}
 	/** Current page index (0-based) in the gallery timeline. */
 	#currentPage = -1
 	/** Index of the first image in the current page. */
@@ -97,7 +93,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			return
 		}
 
-		const { controller } = this.#props
+		const { controller } = this._props
 		if (!controller) {
 			return
 		}
@@ -113,13 +109,6 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			this.querySelector<MicrioElement>('micrio-button.rotateLeft')?._setProps({ title: $i18n._galleryRotateLeft })
 			this.querySelector<MicrioElement>('micrio-button.rotateRight')?._setProps({ title: $i18n._galleryRotateRight })
 		})
-	}
-
-	/** @internal */
-	_setProps(props: Partial<GalleryProps>) {
-		if (props.controller !== undefined) {
-			this.#props.controller = props.controller
-		}
 	}
 
 	/** Returns the X pixel position of a page in the scrubber bar. */
@@ -418,12 +407,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	#keydown = (e: KeyboardEvent) => {
 		// The handler is on `document`, so it also sees keys typed on the host page: arrows and
 		// Home/End in a text field are not gallery navigation. Same guard as the grid's handler.
-		const { target } = e
-		if (
-			e.defaultPrevented ||
-			(target instanceof HTMLElement &&
-				(target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))
-		) {
+		if (e.defaultPrevented || isEditableTarget(e.target)) {
 			return
 		}
 
@@ -850,4 +834,4 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	}
 }
 
-customElements.define(MicrioGallery.tag, MicrioGallery)
+customElements.define('micrio-gallery', MicrioGallery)

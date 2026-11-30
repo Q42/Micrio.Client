@@ -51,15 +51,11 @@ import './menu.css'
 
 /** Custom element rendering a hierarchical menu tree */
 class MicrioMenu extends MicrioElement<MenuProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-menu'
-
-	#props: Partial<MenuProps> = { originalId: null }
 	#action: (() => void) | undefined
 
 	/** @internal */
 	_onMount() {
-		const { menu } = this.#props
+		const { menu } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !menu) {
 			return
@@ -67,13 +63,13 @@ class MicrioMenu extends MicrioElement<MenuProps> {
 		const { _lang } = micrio
 
 		if (menu.children?.length === 1 && !this.#getCData(menu, get(_lang))?.title) {
-			this.#props.menu = menu.children[0]
+			this._props.menu = menu.children[0]
 		}
 
 		this.#evalAction()
 		this.#render()
 
-		this._watch(opened, () => this.classList.toggle('opened', this.#isOpen(this.#props.menu)))
+		this._watch(opened, () => this.classList.toggle('opened', this.#isOpen(this._props.menu)))
 		this._watchWith<string>(
 			_lang,
 			lazy<string>(() => {
@@ -84,7 +80,7 @@ class MicrioMenu extends MicrioElement<MenuProps> {
 	}
 
 	#evalAction() {
-		const { menu, originalId } = this.#props
+		const { menu, originalId } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !menu) {
 			return
@@ -122,11 +118,6 @@ class MicrioMenu extends MicrioElement<MenuProps> {
 		}
 	}
 
-	/** @internal */
-	_setProps(props: Partial<MenuProps>) {
-		Object.assign(this.#props, props)
-	}
-
 	#getCData(m: Models.ImageData.Menu, lang: string): Models.ImageData.MenuCultureData | undefined {
 		return m.i18n?.[lang] ?? legacyCultureData(m)
 	}
@@ -141,7 +132,7 @@ class MicrioMenu extends MicrioElement<MenuProps> {
 	}
 
 	#render() {
-		const { menu, originalId, onclose } = this.#props
+		const { menu, originalId, onclose } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !menu) {
 			return
@@ -227,4 +218,4 @@ class MicrioMenu extends MicrioElement<MenuProps> {
 	}
 }
 
-customElements.define(MicrioMenu.tag, MicrioMenu)
+customElements.define('micrio-menu', MicrioMenu)

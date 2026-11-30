@@ -18,10 +18,6 @@ import './popover.css'
 
 /** Custom element rendering a modal popover for pages, marker content, and galleries */
 class MicrioPopover extends MicrioElement<PopoverProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-popover'
-
-	#props: Partial<PopoverProps> = {}
 	#dialog!: HTMLDialogElement
 
 	/** @internal */
@@ -37,7 +33,7 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 		this.#dialog = createElement('dialog', {
 			events: {
 				close: () => {
-					const p = this.#props.popover
+					const p = this._props.popover
 					const marker = p && 'marker' in p ? p.marker : undefined
 					const image = p && 'marker' in p ? p.image : undefined
 					const current = image ? get(image.state.marker) : undefined
@@ -62,24 +58,16 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 
 		// Button titles and content are translated, so re-render on a UI language change
 		this._watchLater(micrio._lang, () => {
-			this.#render()
+			this._render()
 		})
-
-		this.#render()
 	}
 
 	/** @internal */
-	_setProps(props: Partial<PopoverProps>) {
-		if (props.popover !== undefined) {
-			this.#props.popover = props.popover
+	protected _render() {
+		if (this.#dialog === undefined) {
+			return
 		}
-		if (this.isConnected) {
-			this.#render()
-		}
-	}
-
-	#render() {
-		const p = this.#props.popover
+		const p = this._props.popover
 		const micrio = this._getMicrio()
 		if (!micrio || !p) {
 			return
@@ -355,4 +343,4 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 	}
 }
 
-customElements.define(MicrioPopover.tag, MicrioPopover)
+customElements.define('micrio-popover', MicrioPopover)

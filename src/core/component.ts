@@ -2,6 +2,7 @@ import type { Readable, Subscriber } from './store'
 import { defer, skipFirst } from './store'
 import type { HTMLMicrioElement } from './element'
 import type { MicrioImage } from './image'
+import { createElement, type ElementOptions } from '$utils/dom'
 
 /**
  * Context values provided by an element, keyed by the element itself.
@@ -184,4 +185,18 @@ export abstract class MicrioElement<_P extends object = Record<string, unknown>>
 		// mount has to render again even when its key matches the pre-disconnect one.
 		this.#_renderKey = null
 	}
+}
+
+/** True for a registered Micrio custom element; keeps the narrowed type non-generic. */
+function isRegisteredMicrioElement(el: unknown): el is MicrioElement {
+	return el instanceof MicrioElement
+}
+
+/** Creates a `<micrio-*>` custom element and narrows it to {@link MicrioElement}. @internal */
+export function createComponent(tag: string, options?: ElementOptions): MicrioElement {
+	const el = createElement(tag, options)
+	if (!isRegisteredMicrioElement(el)) {
+		throw new Error(`<${tag}> is not a registered Micrio element`)
+	}
+	return el
 }

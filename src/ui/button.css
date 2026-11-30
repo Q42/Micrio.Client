@@ -21,7 +21,6 @@ micrio-button > :is(button, a) {
 	box-shadow: var(--micrio-button-shadow);
 	backdrop-filter: var(--micrio-background-filter);
 	text-decoration: none;
-	font-family: inherit;
 }
 micrio-button > :is(button, a):hover {
 	outline: none;

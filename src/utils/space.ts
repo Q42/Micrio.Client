@@ -5,7 +5,7 @@
 
 import type { Models } from '$types/models'
 import type { HTMLMicrioElement } from '$core/element'
-import { mod } from './math'
+import { mod, normalize3 } from './math'
 
 /**
  * Calculates the 3D vector and navigation parameters between two images in a 360 space.
@@ -44,12 +44,7 @@ export function getSpaceVector(
 		(target.z ?? 0.5) - (source.z ?? 0.5),
 	]
 
-	// Normalize the vector
-	let len = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-	if (len > 0) {
-		len = 1 / Math.sqrt(len)
-	}
-	const vN: Models.Spaces.DirectionVector = [v[0] * len, v[1] * len, v[2] * len]
+	const vN: Models.Spaces.DirectionVector = normalize3(v[0], v[1], v[2])
 
 	// Calculate direction angle (yaw) and horizontal distance factor
 	const directionX = mod(Math.atan2(-vN[0], vN[2]) / Math.PI / 2) // Calculate yaw (0-1)

@@ -1,5 +1,6 @@
 import { Grid } from './grid'
 import type { MicrioImage } from '$core/image'
+import { isEditableTarget } from '$utils/dom'
 import { pointInArea } from '$utils/math'
 
 const ARROW_DIR = {
@@ -88,11 +89,7 @@ function createGridKeyHandler(grid: Grid): (e: KeyboardEvent) => void {
 		// a text field are not grid navigation. Only the target is checked here - the grid's own
 		// hidden state is deliberately left to the caller, which keeps keyboard navigation
 		// working while the tiles are faded out.
-		const { target } = e
-		if (
-			target instanceof HTMLElement &&
-			(target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-		) {
+		if (isEditableTarget(e.target)) {
 			return
 		}
 

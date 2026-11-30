@@ -764,7 +764,7 @@ export class OmniUI {
 		}
 		const duration = 250,
 			started = performance.now()
-
+		let step: (eased: number) => void
 		if (this.#seamless) {
 			const target = (idx / Math.max(1, this.#frames)) * 360
 			const start = this.rotation
@@ -775,23 +775,20 @@ export class OmniUI {
 			while (delta < -180) {
 				delta += 360
 			}
-			const frame = (time: number): void => {
-				const p = Math.min(1, (time - started) / duration)
-				if (p < 1) {
-					this.#raf = frame
-					Frame.request(frame)
-				} else {
-					this.#raf = undefined
-				}
-				this.#setRotation(start + delta * easeInOut.get(p))
+			step = (eased) => {
+				this.#setRotation(start + delta * eased)
 			}
-			this.#raf = frame
-			Frame.request(frame)
-			return
+		} else {
+			const startIdx = this.currentIndex
+			const delta = startIdx - idx
+			step = (eased) => {
+				const d = startIdx - Math.round(eased * delta)
+				if (d !== this.currentIndex) {
+					this.#goto(d)
+				}
+			}
 		}
 
-		const startIdx = this.currentIndex
-		const delta = startIdx - idx
 		const frame = (time: number): void => {
 			const p = Math.min(1, (time - started) / duration)
 			if (p < 1) {
@@ -800,12 +797,8 @@ export class OmniUI {
 			} else {
 				this.#raf = undefined
 			}
-			const d = startIdx - Math.round(easeInOut.get(p) * delta)
-			if (d !== this.currentIndex) {
-				this.#goto(d)
-			}
+			step(easeInOut.get(p))
 		}
-
 		this.#raf = frame
 		Frame.request(frame)
 	}

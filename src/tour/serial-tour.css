@@ -4,7 +4,6 @@
  * tree. These three rules were in the component's original inline styles and were lost when
  * the styles moved into this file; without them the bar is not a flex row at all.
  */
-micrio-serial-tour,
 micrio-serial-tour > micrio-media,
 micrio-serial-tour micrio-media-controls {
 	display: contents;

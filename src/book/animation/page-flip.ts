@@ -297,18 +297,11 @@ export class PageFlipAnimator {
 				continue
 			}
 			if (pi < meshes.length) {
-				if (slot._savedInvMasses) {
-					for (let i = 0; i < meshes[pi]._invMasses.length; i++) {
-						meshes[pi]._invMasses[i] = slot._savedInvMasses[i]
-					}
-					slot._savedInvMasses = undefined
-				}
-				if (slot._drivenVertex >= 0) {
-					meshes[pi]._invMasses[slot._drivenVertex] = slot._savedInvMass
-				}
+				this.#releaseDriven(meshes[pi], slot)
+			} else {
+				slot._drivenVertex = -1
+				slot._savedInvMass = 1
 			}
-			slot._drivenVertex = -1
-			slot._savedInvMass = 1
 		}
 	}
 

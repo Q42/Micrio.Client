@@ -16,10 +16,6 @@ import './markers.css'
 
 /** Custom element that manages all markers and waypoints for a MicrioImage, including clustering and spatial links. */
 class MicrioMarkers extends MicrioElement<MarkersProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-markers'
-
-	#props: Partial<MarkersProps> = {}
 	/** The marker object each rendered marker element was built from, to detect data edits. */
 	#markerObjects = new Map<string, Models.ImageData.Marker>()
 	/** Mounted individual marker elements keyed by marker id, avoiding per-frame `querySelector`. */
@@ -35,7 +31,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 	/** @internal */
 	_onMount() {
-		const { image } = this.#props
+		const { image } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !image) {
 			return
@@ -568,13 +564,6 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 		rebuild()
 	}
-
-	/** @internal */
-	_setProps(props: Partial<MarkersProps>) {
-		if (props.image !== undefined) {
-			this.#props.image = props.image
-		}
-	}
 }
 
-customElements.define(MicrioMarkers.tag, MicrioMarkers)
+customElements.define('micrio-markers', MicrioMarkers)

@@ -1,26 +1,11 @@
-import type { ElementOptions } from '$utils/dom'
 import { createElement } from '$utils/dom'
-import { MicrioElement } from '$core/component'
+import { MicrioElement, createComponent } from '$core/component'
 import { get } from '$core/store'
 import { i18n } from '$core/i18n/strings'
 import { captionsEnabled } from '$media/subtitles'
 import { fmt } from '$utils/time'
 import '$ui/button'
 import './fullscreen'
-
-/** True for a registered Micrio custom element; keeps the narrowed type non-generic. */
-function isMicrioElement(el: unknown): el is MicrioElement {
-	return el instanceof MicrioElement
-}
-
-/** Creates a `<micrio-*>` custom element and narrows it to its registered class. */
-function createComponent(tag: string, options: ElementOptions): MicrioElement {
-	const el = createElement(tag, options)
-	if (!isMicrioElement(el)) {
-		throw new Error(`<${tag}> is not a registered Micrio element`)
-	}
-	return el
-}
 
 /** Props for the media controls UI component. @internal */
 export interface MediaControlsProps {
@@ -43,9 +28,6 @@ import './media-controls.css'
 
 /** Custom element that renders play/pause, seek bar, mute, subtitles, and fullscreen controls for media playback. */
 class MicrioMediaControls extends MicrioElement<MediaControlsProps> {
-	/* @internal */
-	static tag = 'micrio-media-controls'
-
 	/**
 	 * The props the component reads, inherited so a diagnostic can read the same object: a private
 	 * copy here meant `element._props` said nothing about what the handlers saw.
@@ -278,4 +260,4 @@ class MicrioMediaControls extends MicrioElement<MediaControlsProps> {
 	}
 }
 
-customElements.define(MicrioMediaControls.tag, MicrioMediaControls)
+customElements.define('micrio-media-controls', MicrioMediaControls)

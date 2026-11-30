@@ -4,7 +4,7 @@ import { PaperRenderer } from './rendering/renderer'
 import { InputHandler } from './input/input'
 import { OrbitCamera } from './core/orbit-camera'
 import { Vec3 } from './core/vec3'
-import type { Mat4 } from '$render/mat'
+import { Mat4 } from '$render/mat'
 import { Frame } from '$core/frame'
 import { createMachine, type Machine } from '$core/machine'
 import { gotoInitial, reduceGoto, type GotoEvent, type GotoState } from './goto-state'
@@ -71,17 +71,6 @@ interface TextureContext {
 	result: UvWorldResult
 }
 
-/** Column-major 4x4 multiply: `o = a · b`. */
-function mul4(a: Float32Array, b: Float32Array): Float32Array {
-	const o = new Float32Array(16)
-	for (let c = 0; c < 4; c++) {
-		for (let r = 0; r < 4; r++) {
-			o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]
-		}
-	}
-	return o
-}
-
 /** @internal */
 export interface DrawnImage {
 	/** The micrio image id. */
@@ -145,6 +134,7 @@ export class BookViewer {
 	#backRegions: Float32Array = new Float32Array(0)
 
 	#images: Models.ImageInfo.ImageInfo[] = []
+	#imageIndexById = new Map<string, number>()
 
 	/** True once the input/window listeners are attached, so `_stop` only detaches what exists. */
 	#listenersReady = false
@@ -558,84 +548,33 @@ export class BookViewer {
 		const rx = rotX ?? 0,
 			ry = rotY ?? 0,
 			rz = rotZ ?? 0
-		const cx = Math.cos(rx),
-			sx = Math.sin(rx)
-		const cy = Math.cos(ry),
-			sy = Math.sin(ry)
-		const cz = Math.cos(rz),
-			sz = Math.sin(rz)
 		const sX = (scale * (scaleX ?? 1) * lenU) / pxW
 		const sY = (scale * (scaleY ?? 1) * lenU) / pxW
 		const sZ = (scale * lenU) / pxW
 
-		// Column-major 4x4 multiply: o = a · b.
-		const mRx = new Float32Array(16)
-		mRx[0] = 1
-		mRx[5] = cx
-		mRx[6] = sx
-		mRx[9] = -sx
-		mRx[10] = cx
-		mRx[15] = 1
-		const mRy = new Float32Array(16)
-		mRy[0] = cy
-		mRy[2] = -sy
-		mRy[5] = 1
-		mRy[8] = sy
-		mRy[10] = cy
-		mRy[15] = 1
-		const mRz = new Float32Array(16)
-		mRz[0] = cz
-		mRz[1] = sz
-		mRz[4] = -sz
-		mRz[5] = cz
-		mRz[10] = 1
-		mRz[15] = 1
-
-		const mS = new Float32Array(16)
-		mS[0] = sX
-		mS[5] = sY
-		mS[10] = sZ
-		mS[15] = 1
-
-		// Orient the object's local frame onto the page surface: X along image u,
-		// Y along image v, Z along the outward normal.
-		const mOrient = new Float32Array(16)
-		mOrient[0] = ux
-		mOrient[1] = uy
-		mOrient[2] = uz
-		mOrient[4] = vx
-		mOrient[5] = vy
-		mOrient[6] = vz
-		mOrient[8] = nx
-		mOrient[9] = ny
-		mOrient[10] = nz
-		mOrient[15] = 1
-
-		// Translate to the anchor world point.
-		const mPlace = new Float32Array(16)
-		mPlace[0] = 1
-		mPlace[5] = 1
-		mPlace[10] = 1
-		mPlace[15] = 1
-		mPlace[12] = px
-		mPlace[13] = py
-		mPlace[14] = pz
-
-		// NDC → CSS pixels (y flipped, origin at the screen center).
-		const mPx = new Float32Array(16)
-		mPx[0] = clientWidth * 0.5
-		mPx[5] = -clientHeight * 0.5
-		mPx[10] = 1
-		mPx[12] = 0
-		mPx[13] = 0
-		mPx[15] = 1
-
 		// Full chain: object scale → object rotation → surface orientation →
-		// world → clip → screen. This produces a true perspective matrix so the
-		// element renders foreshortened like it lies flat on the image.
-		const vp64 = new Float32Array(viewProj.arr)
-		const mWorld = mul4(mPlace, mul4(mOrient, mul4(mRz, mul4(mRy, mul4(mRx, mS)))))
-		const out = mul4(mPx, mul4(vp64, mWorld))
+		// world → clip → screen. Start with `mPlace · mOrient`, right-multiply
+		// Rz · Ry · Rx · S, then left-multiply by `viewProj` and NDC→CSS scale.
+		const mWorld = new Mat4(ux, uy, uz, 0, vx, vy, vz, 0, nx, ny, nz, 0, px, py, pz, 1)
+		if (rz !== 0) {
+			mWorld._rotateZ(rz)
+		}
+		if (ry !== 0) {
+			mWorld._rotateY(ry)
+		}
+		if (rx !== 0) {
+			mWorld._rotateX(rx)
+		}
+		mWorld._scale(sX, sY, sZ)
+		mWorld._multiply(viewProj)
+
+		const out = mWorld.arr
+		const halfW = clientWidth * 0.5
+		const negHalfH = -clientHeight * 0.5
+		for (let c = 0; c < 16; c += 4) {
+			out[c] *= halfW
+			out[c + 1] *= negHalfH
+		}
 
 		// Normalize by the anchor's clip-space w so its matrix column maps to
 		// exactly its screen pixel position: m[12] = screenX, m[13] = screenY
@@ -657,22 +596,28 @@ export class BookViewer {
 	// Shared texture-coordinate helpers
 	// ═══════════════════════════════════════════════════════════════
 
-	#resolveTextureContext(imageId: string, u: number, v: number): TextureContext | null {
+	#lookupImagePage(imageId: string): { pageIndex: number; side: 0 | 1 } | null {
 		if (this.#images.length === 0 || this.#meshes.length === 0) {
 			return null
 		}
-
-		const imageIndex = this.#images.findIndex((img) => img.id === imageId)
-		if (imageIndex < 0) {
+		const imageIndex = this.#imageIndexById.get(imageId)
+		if (imageIndex === undefined) {
 			return null
 		}
-
 		// Front texture of page p is images[2p], back texture is images[2p + 1].
 		const pageIndex = Math.floor(imageIndex / 2)
-		const side: 0 | 1 = imageIndex % 2 === 0 ? 0 : 1
 		if (pageIndex >= this.#meshes.length) {
 			return null
 		}
+		return { pageIndex, side: imageIndex % 2 === 0 ? 0 : 1 }
+	}
+
+	#resolveTextureContext(imageId: string, u: number, v: number): TextureContext | null {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const { pageIndex, side } = loc
 
 		const mesh = this.#meshes[pageIndex]
 		const result = uvToWorldPosition(mesh, u, v, side, this.#textureRegion(pageIndex, side))
@@ -939,6 +884,12 @@ export class BookViewer {
 		const { pageCnt, pageIdxes, totalImagePages, aspectsForInit, frontAspects, backAspects, avgAspect } =
 			computePageLayout(images)
 		this.#images = images
+		this.#imageIndexById.clear()
+		for (let i = 0; i < images.length; i++) {
+			if (!this.#imageIndexById.has(images[i].id)) {
+				this.#imageIndexById.set(images[i].id, i)
+			}
+		}
 
 		const ok = this.#initGeometry(pageCnt, aspectsForInit, options)
 		if (!ok) {
@@ -1158,18 +1109,11 @@ export class BookViewer {
 	}
 
 	#screenToTexture(imageId: string, sx: number, sy: number): { x: number; y: number } | null {
-		if (this.#images.length === 0 || this.#meshes.length === 0) {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
 			return null
 		}
-		const imageIndex = this.#images.findIndex((img) => img.id === imageId)
-		if (imageIndex < 0) {
-			return null
-		}
-		const pageIndex = Math.floor(imageIndex / 2)
-		const side: 0 | 1 = imageIndex % 2 === 0 ? 0 : 1
-		if (pageIndex >= this.#meshes.length) {
-			return null
-		}
+		const { pageIndex, side } = loc
 		const { origin, direction } = this.#camera._getPickRay(sx, sy)
 		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
 		if (!hit || hit._meshIndex !== pageIndex) {
@@ -1400,57 +1344,33 @@ export class BookViewer {
 		}
 	}
 
-	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
+	#raycastPage(screenX: number, screenY: number): PageDragResult | null {
 		const canvas = this.#renderer._getCanvas()
 		const rect = canvas.getBoundingClientRect()
-		const sx = screenX - rect.left
-		const sy = screenY - rect.top
-
 		if (rect.width <= 0 || rect.height <= 0) {
 			return null
 		}
-
-		const { origin, direction } = this.#camera._getPickRay(sx, sy)
+		const { origin, direction } = this.#camera._getPickRay(screenX - rect.left, screenY - rect.top)
 		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
 		if (!hit) {
 			return null
 		}
-
 		const mesh = this.#meshes[hit._meshIndex]
-		const grabRow = 0.5 - hit._point._z / mesh._paperHeight
-		const clampedGrabRow = Math.max(0, Math.min(1, grabRow))
-
+		const grabRow = Math.max(0, Math.min(1, 0.5 - hit._point._z / mesh._paperHeight))
 		return {
 			pageIndex: hit._meshIndex,
-			grabRow: clampedGrabRow,
+			grabRow,
 			worldX: hit._point._x,
 		}
 	}
 
+	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
+		return this.#raycastPage(screenX, screenY)
+	}
+
 	#handlePageClick = (screenX: number, screenY: number): PageClickResult | null => {
-		const canvas = this.#renderer._getCanvas()
-		const rect = canvas.getBoundingClientRect()
-		const sx = screenX - rect.left
-		const sy = screenY - rect.top
-
-		if (rect.width <= 0 || rect.height <= 0) {
-			return null
-		}
-
-		const { origin, direction } = this.#camera._getPickRay(sx, sy)
-		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
-		if (!hit) {
-			return null
-		}
-
-		const mesh = this.#meshes[hit._meshIndex]
-		const grabRow = 0.5 - hit._point._z / mesh._paperHeight
-		const clampedGrabRow = Math.max(0, Math.min(1, grabRow))
-
-		return {
-			direction: hit._point._x < 0 ? 'prev' : 'next',
-			grabRow: clampedGrabRow,
-		}
+		const hit = this.#raycastPage(screenX, screenY)
+		return hit ? { direction: hit.worldX < 0 ? 'prev' : 'next', grabRow: hit.grabRow } : null
 	}
 
 	#handleZoomRaycast(sx: number, sy: number): Vec3 | null {

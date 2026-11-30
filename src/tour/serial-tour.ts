@@ -23,9 +23,6 @@ import './serial-tour.css'
 
 /** Web component that plays a sequential tour with progress bars and chapter navigation. */
 class MicrioSerialTour extends MicrioElement<SerialTourProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-serial-tour'
-
 	#props: Partial<SerialTourProps> = {}
 	#stepInfo: Models.ImageData.MarkerTourStepInfo[] = []
 	#built = false
@@ -639,4 +636,4 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 	}
 }
 
-customElements.define(MicrioSerialTour.tag, MicrioSerialTour)
+customElements.define('micrio-serial-tour', MicrioSerialTour)

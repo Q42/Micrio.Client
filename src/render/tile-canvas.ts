@@ -927,51 +927,31 @@ export class TileCanvas {
 		}
 		const perLayer = this.images.length / this._omniNumLayers
 		const cmp = this._layerCompare && this._omniNumLayers > 1 ? this._layerCompare : undefined
-		if (cmp) {
-			const idxA = cmp.layerA * perLayer + idx
-			const idxB = cmp.layerB * perLayer + idx
-			const p = Math.max(0, Math.min(1, cmp.position))
+		if (cmp || (fromLayerChange && this.#layerFadeFrom !== undefined && this.#layerFadeTo !== undefined)) {
+			const idxA = (cmp ? cmp.layerA : (this.#layerFadeFrom ?? 0)) * perLayer + idx
+			const idxB = (cmp ? cmp.layerB : (this.#layerFadeTo ?? 0)) * perLayer + idx
 			const lower = Math.min(idxA, idxB)
 			const upper = Math.max(idxA, idxB)
-			// In blend mode, keep lower-index layer at full opacity and dissolve the upper layer on top
-			// so premultiplied alpha blending stays 100% opaque with zero dark dip at 50%.
-			let upperOpacity = 1
-			if (cmp.mode === 'blend') {
-				upperOpacity = idxA < idxB ? p : 1 - p
-			}
-			for (let i = 0; i < this.images.length; i++) {
-				const im = this.images[i]
-				if (i === lower) {
-					im._tOpacity = 1
-					im.opacity = 1
-				} else if (i === upper) {
-					im._tOpacity = upperOpacity
-					im.opacity = upperOpacity
-				} else {
-					im._tOpacity = 0
-					im.opacity = 0
+			let upperCur = 1
+			let upperTarget = 1
+			if (cmp) {
+				if (cmp.mode === 'blend') {
+					const p = Math.max(0, Math.min(1, cmp.position))
+					upperCur = upperTarget = idxA < idxB ? p : 1 - p
 				}
+			} else {
+				const fadingInUpper = idxB === upper
+				upperCur = fadingInUpper ? 0 : 1
+				upperTarget = fadingInUpper ? 1 : 0
 			}
-			this._activeImageIdx = idx
-			this.view._changed = true
-			this._camera2d._correctMinMax()
-			return
-		}
-
-		if (fromLayerChange && this.#layerFadeFrom !== undefined && this.#layerFadeTo !== undefined) {
-			const fromIdx = this.#layerFadeFrom * perLayer + idx
-			const toIdx = this.#layerFadeTo * perLayer + idx
-			const lower = Math.min(fromIdx, toIdx)
-			const upper = Math.max(fromIdx, toIdx)
-			const fadingInUpper = toIdx === upper
 			for (let i = 0; i < this.images.length; i++) {
 				const im = this.images[i]
 				if (i === lower) {
 					im._tOpacity = 1
 					im.opacity = 1
 				} else if (i === upper) {
-					im.opacity = fadingInUpper ? 0 : 1
-					im._tOpacity = fadingInUpper ? 1 : 0
+					im.opacity = upperCur
+					im._tOpacity = upperTarget
 				} else {
 					im._tOpacity = 0
 					im.opacity = 0
@@ -1045,17 +1025,15 @@ export class TileCanvas {
 
 	/** @internal */
 	_getScale(): number {
-		return this.is360 ? this._camera360._scale : this._camera2d._scale
+		return this.camera._scale
 	}
 	/** @internal */
 	_isZoomedIn(): boolean {
-		const c360 = this._camera360
-		return this.is360 ? c360._perspective <= c360._minPerspective : this._camera2d._isZoomedIn()
+		return this.camera._isZoomedIn()
 	}
 	/** @internal */
 	_isZoomedOut(b = false): boolean {
-		const c360 = this._camera360
-		return this.is360 ? c360._perspective >= c360._maxPerspective : this._camera2d._isZoomedOut(b)
+		return this.camera._isZoomedOut(b)
 	}
 
 	/** @internal */

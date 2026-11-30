@@ -3,6 +3,7 @@ import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import { GridActionType } from './actions'
 import { get } from '$core/store'
+import { isRecord } from '$utils/object'
 import { parseGridEffectPayload } from './effects'
 
 /** @internal */
@@ -23,11 +24,6 @@ export function switchToGrid(grid: Grid): void {
 		})
 		// An aborted layout animation rejects; that is expected and must stay handled
 		.catch(() => {})
-}
-
-/** True for non-null objects; the starting point for narrowing event data. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null
 }
 
 /** Narrows a `tour-event` payload to a tour event, checking the fields the grid reads. */

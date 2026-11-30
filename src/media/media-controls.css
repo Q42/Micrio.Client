@@ -1,6 +1,3 @@
-micrio-media-controls {
-	display: block;
-}
 micrio-media-controls > aside {
 	display: flex;
 	align-items: center;
@@ -11,12 +8,6 @@ micrio-media-controls micrio-button > button {
 	border-radius: 0;
 	margin: 0;
 	border: none;
-}
-micrio-media-controls .subtitles button:not(.active) {
-	color: var(--micrio-color) !important;
-}
-micrio-media-controls .subtitles button:not(.active) svg {
-	fill: var(--micrio-color) !important;
 }
 micrio-media-controls micrio-button:last-child {
 	margin-right: 16px;

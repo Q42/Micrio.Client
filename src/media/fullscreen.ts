@@ -10,9 +10,6 @@ export interface FullscreenProps {
 
 /** Custom element that renders a fullscreen toggle button for a given element. */
 class MicrioFullscreen extends MicrioElement<FullscreenProps> {
-	/* @internal */
-	static tag = 'micrio-fullscreen'
-
 	#props: Partial<FullscreenProps> = {}
 	#isActive = false
 	#inited = false
@@ -142,4 +139,4 @@ class MicrioFullscreen extends MicrioElement<FullscreenProps> {
 	}
 }
 
-customElements.define(MicrioFullscreen.tag, MicrioFullscreen)
+customElements.define('micrio-fullscreen', MicrioFullscreen)

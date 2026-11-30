@@ -19,10 +19,6 @@ import './tour.css'
 
 /** Web component that displays marker-based or video tours with navigation controls. @internal */
 export class MicrioTour extends MicrioElement<TourProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-tour'
-
-	#props: Partial<TourProps> = {}
 	#currentStep = 0
 	/** The viewer, captured at mount: `_getMicrio()` is unavailable once the layout removes this element. */
 	#micrio: HTMLMicrioElement | undefined
@@ -35,7 +31,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 			return
 		}
 		this.#stopped = true
-		const { tour } = this.#props
+		const { tour } = this._props
 		if (!tour) {
 			return
 		}
@@ -49,7 +45,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 
 	/** @internal */
 	_onMount() {
-		const { tour } = this.#props
+		const { tour } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !tour) {
 			return
@@ -337,11 +333,6 @@ export class MicrioTour extends MicrioElement<TourProps> {
 
 	/** True once `tour-stop` has been reported for this element, so it fires exactly once. */
 	#stopped = false
-
-	/** @internal */
-	_setProps(props: Partial<TourProps>) {
-		Object.assign(this.#props, props)
-	}
 }
 
-customElements.define(MicrioTour.tag, MicrioTour)
+customElements.define('micrio-tour', MicrioTour)

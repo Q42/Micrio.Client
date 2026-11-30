@@ -30,32 +30,12 @@ import './logo-org.css'
 
 /** Custom element displaying the organisation's logo as a linked image */
 class MicrioLogoOrg extends MicrioElement<LogoOrgProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-logo-org'
-
-	#props: Partial<LogoOrgProps> = {}
-
 	/** @internal */
-	_onMount() {
-		const micrio = this._getMicrio()
-		if (!micrio) {
+	protected _render() {
+		if (!this._getMicrio()) {
 			return
 		}
-		this.#render()
-	}
-
-	/** @internal */
-	_setProps(props: Partial<LogoOrgProps>) {
-		if (props.organisation !== undefined) {
-			this.#props.organisation = props.organisation
-		}
-		if (this.isConnected) {
-			this.#render()
-		}
-	}
-
-	#render() {
-		const org = this.#props.organisation
+		const org = this._props.organisation
 		if (!org?.logo) {
 			this.replaceChildren()
 			return
@@ -71,4 +51,4 @@ class MicrioLogoOrg extends MicrioElement<LogoOrgProps> {
 	}
 }
 
-customElements.define(MicrioLogoOrg.tag, MicrioLogoOrg)
+customElements.define('micrio-logo-org', MicrioLogoOrg)

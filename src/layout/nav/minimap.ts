@@ -15,9 +15,6 @@ import './minimap.css'
 
 /** Custom element rendering a draggable minimap overview of the image */
 class MicrioMinimap extends MicrioElement<MinimapProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-minimap'
-
 	#props: Partial<MinimapProps> = {}
 	#_ctx: CanvasRenderingContext2D | null = null
 	#dragViewDims: { width: number; height: number } | undefined
@@ -233,4 +230,4 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 	}
 }
 
-customElements.define(MicrioMinimap.tag, MicrioMinimap)
+customElements.define('micrio-minimap', MicrioMinimap)

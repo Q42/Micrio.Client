@@ -14,15 +14,11 @@ import './image-embeds.css'
 
 /** Custom element that renders all embeds for a Micrio image by watching the image data for embed definitions. */
 class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-image-embeds'
-
-	#props: Partial<ImageEmbedsProps> = {}
 	#embedObjects = new Map<string, { embed: Models.ImageData.Embed; el: HTMLElement }>()
 
 	/** @internal */
 	_onMount() {
-		const { image } = this.#props
+		const { image } = this._props
 		if (!image) {
 			return
 		}
@@ -83,16 +79,9 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<ImageEmbedsProps>) {
-		if (props.image !== undefined) {
-			this.#props.image = props.image
-		}
-	}
-
-	/** @internal */
 	_onDestroy() {
 		this.#embedObjects.clear()
 	}
 }
 
-customElements.define(MicrioImageEmbeds.tag, MicrioImageEmbeds)
+customElements.define('micrio-image-embeds', MicrioImageEmbeds)

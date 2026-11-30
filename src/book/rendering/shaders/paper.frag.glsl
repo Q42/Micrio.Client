@@ -46,6 +46,13 @@ uniform float V; // uSeeThroughMargins — discard fully transparent margin frag
 
 out vec4 o; // fragColor
 
+vec4 s(sampler2D lo, sampler2D hiA, sampler2D hiB, float bA, float bB, vec2 uv) {
+  vec4 f = texture(lo, uv);
+  float k = clamp(bA + bB, 0.0, 1.0);
+  vec4 p = mix(texture(hiA, uv), texture(hiB, uv), k > 0.0 ? bB / k : 0.0);
+  return mix(f, p, k * p.a);
+}
+
 void main() {
   vec3 v = vec3(0.0, 0.70710678, 0.70710678); // V: view direction, normalized (0,1,1)
 
@@ -85,27 +92,8 @@ void main() {
   if (V > 0.5 && mask < 0.01) discard;
 
   // Choose base color and texture based on face (blend low-res ↔ A ↔ B hi-res)
-  vec4 x; // texColor
-  vec3 b; // baseColor
-  if (gl_FrontFacing) {
-    vec4 f = texture(F, q); // lowTex
-    vec4 i = texture(H, q); // hiTexA
-    vec4 j = texture(I, q); // hiTexB
-    float k = clamp(L + M, 0.0, 1.0); // blend
-    float r = k > 0.0 ? M / k : 0.0; // bFrac
-    vec4 p = mix(i, j, r); // hiTex
-    x = mix(f, p, k * p.a);
-    b = D;
-  } else {
-    vec4 f = texture(G, q); // lowTex
-    vec4 i = texture(J, q); // hiTexA
-    vec4 j = texture(K, q); // hiTexB
-    float k = clamp(N + O, 0.0, 1.0); // blend
-    float r = k > 0.0 ? O / k : 0.0; // bFrac
-    vec4 p = mix(i, j, r); // hiTex
-    x = mix(f, p, k * p.a);
-    b = E;
-  }
+  vec4 x = gl_FrontFacing ? s(F, H, I, L, M, q) : s(G, J, K, N, O, q);
+  vec3 b = gl_FrontFacing ? D : E;
 
   vec3 g = mix(b, x.rgb * b, x.a); // surfaceColor
 
