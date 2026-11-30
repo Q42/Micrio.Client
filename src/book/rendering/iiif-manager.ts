@@ -48,6 +48,8 @@ export class IIIFTextureManager {
 	#states: PageSideState[][] = []
 	#pageCount = 0
 	#pageIdxes: number[][] = []
+	/** Last-pushed `[fbA, fbB, bbA, bbB]` blends per page so unchanged pages skip `_setPageBlend`. */
+	#lastBlends: Float32Array = new Float32Array(0)
 
 	constructor(renderer: PaperRenderer, baseUrl?: string) {
 		this.#renderer = renderer
@@ -57,6 +59,7 @@ export class IIIFTextureManager {
 	_init(images: Models.ImageInfo.ImageInfo[], pageCount: number, pageIdxes: number[][]): void {
 		this.#pageCount = pageCount
 		this.#pageIdxes = pageIdxes
+		this.#lastBlends = new Float32Array(pageCount * 4).fill(-1)
 		for (let p = 0; p < pageCount; p++) {
 			const front = images[p * 2]
 			const back = images[p * 2 + 1]
@@ -76,6 +79,7 @@ export class IIIFTextureManager {
 	 */
 	_rebind(renderer: PaperRenderer): void {
 		this.#renderer = renderer
+		this.#lastBlends.fill(-1)
 		for (const page of this.#states) {
 			for (const s of page) {
 				this.#resetSideState(s)
@@ -388,12 +392,28 @@ export class IIIFTextureManager {
 	}
 
 	#syncToRenderer(): void {
+		const last = this.#lastBlends
+		let dirty = false
 		for (let p = 0; p < this.#pageCount; p++) {
 			const fbA = this.#computeSlotBlend(this.#states[p][0], 0)
 			const fbB = this.#computeSlotBlend(this.#states[p][0], 1)
 			const bbA = this.#computeSlotBlend(this.#states[p][1], 0)
 			const bbB = this.#computeSlotBlend(this.#states[p][1], 1)
-			this.#renderer._setPageBlend(p, fbA, fbB, bbA, bbB)
+			const o = p * 4
+			if (last[o] !== fbA || last[o + 1] !== fbB || last[o + 2] !== bbA || last[o + 3] !== bbB) {
+				last[o] = fbA
+				last[o + 1] = fbB
+				last[o + 2] = bbA
+				last[o + 3] = bbB
+				dirty = true
+			}
+		}
+		if (!dirty) {
+			return
+		}
+		for (let p = 0; p < this.#pageCount; p++) {
+			const o = p * 4
+			this.#renderer._setPageBlend(p, last[o], last[o + 1], last[o + 2], last[o + 3])
 		}
 	}
 

@@ -22,6 +22,10 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 	#props: Partial<MarkersProps> = {}
 	/** The marker object each rendered marker element was built from, to detect data edits. */
 	#markerObjects = new Map<string, Models.ImageData.Marker>()
+	/** Mounted individual marker elements keyed by marker id, avoiding per-frame `querySelector`. */
+	#markerEls = new Map<string, HTMLElement>()
+	/** Mounted cluster marker elements keyed by cluster id. */
+	#clusterEls = new Map<string, HTMLElement>()
 	/** The marker object each clickable-area embed was built from. */
 	#areaObjects = new Map<string, Models.ImageData.Marker>()
 	/** Cached `[width, height]` of rendered marker labels, kept while a marker is hidden by `.overlapped`. */
@@ -93,14 +97,16 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			const showTitles = Boolean(ms?.showTitles) && !ms?.noTitles
 			const omni = image._isOmni ? image.$settings.omni : undefined
 
-			const markerEls = markers.map((m) =>
-				this.querySelector<HTMLElement>(`:scope > micrio-marker[data-marker-id="${CSS.escape(m.id)}"]`),
-			)
+			const markerEls = markers.map((m) => this.#markerEls.get(m.id) ?? null)
 
 			// When labels are shown by default, include their rendered box in overlap checks.
-			// Cache dimensions because `.overlapped` sets `display: none` (making offsetWidth/Height 0).
+			// Read the cache first to avoid forcing a synchronous layout reflow on every frame.
 			const labelSizes: ([number, number] | null)[] = showTitles
 				? markers.map((m, i) => {
+						const cached = this.#labelSizes.get(m.id)
+						if (cached) {
+							return cached
+						}
 						const lbl = markerEls[i]?.querySelector<HTMLElement>('label')
 						if (!lbl) {
 							return null
@@ -110,7 +116,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 							this.#labelSizes.set(m.id, size)
 							return size
 						}
-						return this.#labelSizes.get(m.id) ?? null
+						return null
 					})
 				: []
 
@@ -220,16 +226,16 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 			// Sync cluster marker elements
 			const clusterIds = new Set(clusters.map((g) => g.join(',')))
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker.cluster')) {
-				const id = el.dataset.markerId
-				if (id && !clusterIds.has(id)) {
+			for (const [id, el] of this.#clusterEls) {
+				if (!clusterIds.has(id)) {
 					el.remove()
+					this.#clusterEls.delete(id)
 				}
 			}
 			const isOmni = image._isOmni
 			for (const g of clusters) {
 				const id = g.join(',')
-				if (this.querySelector(`:scope > micrio-marker.cluster[data-marker-id="${CSS.escape(id)}"]`)) {
+				if (this.#clusterEls.has(id)) {
 					continue
 				}
 				const cx = g.reduce((s, i) => s + markers[i].x, 0) / g.length
@@ -262,7 +268,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 					const viewH = Math.max(0.1, maxY - minY)
 					view = [minX + (maxX - minX) / 2 - viewW / 2, minY + (maxY - minY) / 2 - viewH / 2, viewW, viewH]
 				}
-				createElement('micrio-marker', {
+				const clusterEl = createElement('micrio-marker', {
 					attrs: { 'data-marker-id': id },
 					setProps: {
 						marker: {
@@ -282,6 +288,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 					},
 					parent: this,
 				})
+				this.#clusterEls.set(id, clusterEl)
 			}
 		}
 
@@ -290,10 +297,11 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 		 * `clusterMarkers` is turned off while a layer is already up.
 		 */
 		const clearClusters = () => {
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker.cluster')) {
+			for (const el of this.#clusterEls.values()) {
 				el.remove()
 			}
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker.overlapped')) {
+			this.#clusterEls.clear()
+			for (const el of this.#markerEls.values()) {
 				el.classList.remove('overlapped')
 			}
 		}
@@ -422,49 +430,57 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				)
 				const expected = new Set(filtered.map((m) => m.id))
 
-				for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker')) {
-					const id = el.dataset.markerId
-					if (!id || el.classList.contains('cluster')) {
-						continue
-					}
+				for (const [id, el] of this.#markerEls) {
 					if (!expected.has(id)) {
 						el.remove()
+						this.#markerEls.delete(id)
 						this.#markerObjects.delete(id)
 						this.#labelSizes.delete(id)
 					}
 				}
 
 				for (const m of filtered) {
-					let el = this.querySelector(`:scope > micrio-marker[data-marker-id="${CSS.escape(m.id)}"]`)
+					let el = this.#markerEls.get(m.id)
 					// New data for the same id means the mounted element is stale: removing
 					// it runs the element's own cleanup, so the fresh one subscribes again
 					if (el && this.#markerObjects.get(m.id) !== m) {
 						el.remove()
+						this.#markerEls.delete(m.id)
 						this.#markerObjects.delete(m.id)
 						this.#labelSizes.delete(m.id)
-						el = null
+						el = undefined
 					}
 					if (!el) {
-						createElement('micrio-marker', {
+						el = createElement('micrio-marker', {
 							attrs: { 'data-marker-id': m.id },
 							setProps: { marker: m, image, ...(m.noMarker ? { forceHidden: true } : {}) },
 							parent: this,
 						})
+						this.#markerEls.set(m.id, el)
 						this.#markerObjects.set(m.id, m)
 					}
 				}
 			} else {
-				for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker')) {
+				for (const el of this.#markerEls.values()) {
 					el.remove()
 				}
+				this.#markerEls.clear()
 				this.#markerObjects.clear()
 				this.#labelSizes.clear()
 			}
 
 			if (inactive) {
-				for (const el of this.querySelectorAll(':scope > micrio-marker, :scope > micrio-waypoint')) {
+				for (const el of this.#markerEls.values()) {
 					el.remove()
 				}
+				for (const el of this.#clusterEls.values()) {
+					el.remove()
+				}
+				for (const el of this.querySelectorAll(':scope > micrio-waypoint')) {
+					el.remove()
+				}
+				this.#markerEls.clear()
+				this.#clusterEls.clear()
 				this.#markerObjects.clear()
 				this.#labelSizes.clear()
 			}

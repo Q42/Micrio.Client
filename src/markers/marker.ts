@@ -37,7 +37,6 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 	#y = 0
 	#scaleVal = 1
 	#w = 0
-	#matrix = ''
 	#fto: ReturnType<typeof setTimeout> | undefined
 	// Omni arc visibility: target frame index and [start, end] frame range
 	#omniIndex = 0
@@ -207,11 +206,23 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		}
 
 		const scales = Boolean(marker.data?.scales) || Boolean(image.$settings.markersScale)
+		let lastMat = ''
+		let lastX = Number.NaN
+		let lastY = Number.NaN
+		let lastScale = Number.NaN
+		let lastBehind: boolean | undefined
+		let lastMat3d: boolean | undefined
 		const moved = () => {
 			if (image._is360 && scales) {
-				this.#matrix = image.camera.getMatrix(marker.x, marker.y, 1, 1, 0, 0, 0).join(',')
-				this.style.setProperty('--mat', `matrix3d(${this.#matrix})`)
-				this.classList.add('mat3d')
+				const mat = image.camera.getMatrix(marker.x, marker.y, 1, 1, 0, 0, 0).join(',')
+				if (mat !== lastMat) {
+					lastMat = mat
+					this.style.setProperty('--mat', `matrix3d(${mat})`)
+				}
+				if (lastMat3d !== true) {
+					lastMat3d = true
+					this.classList.add('mat3d')
+				}
 			} else {
 				const xy = image.camera._getXYDirect(marker.x, marker.y, {
 					radius: marker.radius,
@@ -228,13 +239,26 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 						this.#behindCam = this.#w < 0
 					}
 				}
-				this.style.setProperty('--x', `${this.#x}px`)
-				this.style.setProperty('--y', `${this.#y}px`)
-				if (scales) {
+				if (this.#x !== lastX) {
+					lastX = this.#x
+					this.style.setProperty('--x', `${this.#x}px`)
+				}
+				if (this.#y !== lastY) {
+					lastY = this.#y
+					this.style.setProperty('--y', `${this.#y}px`)
+				}
+				if (scales && this.#scaleVal !== lastScale) {
+					lastScale = this.#scaleVal
 					this.style.setProperty('--scale', `${this.#scaleVal}`)
 				}
-				this.classList.remove('mat3d')
-				this.classList.toggle('behind', this.#behindCam)
+				if (lastMat3d !== false) {
+					lastMat3d = false
+					this.classList.remove('mat3d')
+				}
+				if (lastBehind !== this.#behindCam) {
+					lastBehind = this.#behindCam
+					this.classList.toggle('behind', this.#behindCam)
+				}
 			}
 		}
 
@@ -773,11 +797,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 			this._watchLater(micrio._lang, applyLabel)
 		}
 
-		// Initial position
-		if (!marker.noMarker) {
-			moved()
-		}
-
+		// `image.state.view.subscribe` above already called `moved()` synchronously on mount.
 		this._addCleanup(attachMarkerEditorBridge(this, marker, micrio, moved))
 
 		// Marker tags as classes

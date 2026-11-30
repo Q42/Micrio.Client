@@ -475,7 +475,9 @@ export class TileCanvas {
 			this.#setCanvasVisible(true)
 		}
 
-		this._camera360._calculate3DFrustum()
+		if (this.is360) {
+			this._camera360._calculate3DFrustum()
+		}
 
 		if (this.#isReady && this._opacity !== this._targetOpacity) {
 			this.#stepOpacity()
@@ -819,13 +821,21 @@ export class TileCanvas {
 		])
 	}
 
+	/** Cached image index for O(1) consecutive tile rect lookups. */
+	#lastTileImg = 0
+
 	/** Finds the Image and Layer for a global tile index and fills the shared {@link #rect}. */
 	#findTileRect(i: number): void {
-		let img = 0
-		while (img < this.images.length - 1 && i >= this.images[img]._endOffset) {
-			img++
+		const imgs = this.images
+		let img = this.#lastTileImg
+		if (img >= imgs.length || i < imgs[img]._startOffset || i >= imgs[img]._endOffset) {
+			img = 0
+			while (img < imgs.length - 1 && i >= imgs[img]._endOffset) {
+				img++
+			}
+			this.#lastTileImg = img
 		}
-		const image = this.images[img]
+		const image = imgs[img]
 
 		let l = 0
 		while (l < image._layers.length - 1 && i >= image._layers[l]._end) {

@@ -314,7 +314,9 @@ export class CoverMesh extends PaperMesh {
 		}
 	}
 
+	#coverNormals: Float32Array = new Float32Array(TOTAL_VERTEX_COUNT * 3)
+
 	_computeNormals(): Float32Array {
-		return computeVertexNormals(this._positions, this._triangles, TOTAL_VERTEX_COUNT)
+		return computeVertexNormals(this._positions, this._triangles, TOTAL_VERTEX_COUNT, this.#coverNormals)
 	}
 }

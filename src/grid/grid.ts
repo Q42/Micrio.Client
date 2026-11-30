@@ -915,6 +915,7 @@ export class Grid extends MicrioElement<GridProps> {
 
 		this.micrio.events._dispatch('grid-layout-set', this)
 
+		this.style.transform = ''
 		const hostRect = this.micrio.getBoundingClientRect()
 		const w = this.micrio.offsetWidth || hostRect.width
 		const h = this.micrio.offsetHeight || hostRect.height
@@ -922,7 +923,6 @@ export class Grid extends MicrioElement<GridProps> {
 			this.#lastHostSize = [w, h]
 		}
 		const s = Math.max(0, Math.min(1, 1 - (opts.scale ?? 1)))
-		this.style.transform = ''
 
 		// Measure every cell first so spacing uses a single uniform pixel inset derived from
 		// one 1×1 grid unit — keeping gutters and edges identical across 1×1, 2×1, and 2×2 cells.
@@ -1001,9 +1001,13 @@ export class Grid extends MicrioElement<GridProps> {
 		if (!area || !info?.width || !info?.height) {
 			return undefined
 		}
-		const hostRect = this.micrio.getBoundingClientRect()
-		const parentW = this.image.canvas?.width || this.micrio.offsetWidth || hostRect.width
-		const parentH = this.image.canvas?.height || this.micrio.offsetHeight || hostRect.height
+		let parentW = this.image.canvas?.width || this.micrio.offsetWidth
+		let parentH = this.image.canvas?.height || this.micrio.offsetHeight
+		if (!parentW || !parentH) {
+			const hostRect = this.micrio.getBoundingClientRect()
+			parentW = parentW || hostRect.width
+			parentH = parentH || hostRect.height
+		}
 		const cellW = area[2] * parentW
 		const cellH = area[3] * parentH
 		if (cellW <= 0 || cellH <= 0) {
@@ -1235,7 +1239,7 @@ export class Grid extends MicrioElement<GridProps> {
 
 	/** @internal */
 	_clickCell(_img?: MicrioImage | string): void {
-		const img = typeof _img === 'string' ? this._images.find((i) => i.id === _img) : _img
+		const img = typeof _img === 'string' ? this._imageMap.get(_img) : _img
 		if (this._clickable === false || !img) {
 			return
 		}
@@ -1449,7 +1453,7 @@ export class Grid extends MicrioElement<GridProps> {
 	/* @internal */
 	_getImageAt(clientX: number, clientY: number): MicrioImage | undefined {
 		const current = this.micrio.$current
-		if (current && this._images.some((i) => i === current)) {
+		if (current && this._imageMap.get(current.id) === current) {
 			return current
 		}
 		if (this._panZoom === 'grid') {

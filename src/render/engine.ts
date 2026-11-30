@@ -173,8 +173,8 @@ export class Engine {
 	#drawnSet = new Set<number>()
 	/** Set storing the indices of tiles drawn in the previous frame. @internal */
 	#prevDrawnSet = new Set<number>()
-	/** Double-buffer peer for prevDrawnSet to avoid per-frame allocation. @internal */
-	#prevDrawnSetSwap = new Set<number>()
+	/** Timestamp of the last idle tile eviction pass. */
+	#lastEvictCheck = 0
 	/** Unified tile state storage. @internal */
 	#tiles = new Map<number, TileEntry>()
 	/** Map tracking ongoing texture download requests. @internal */
@@ -1005,7 +1005,7 @@ export class Engine {
 	 * @internal
 	 */
 	#cleanup(): void {
-		const now = performance.now()
+		const now = this.now || performance.now()
 
 		for (const idx of this.#prevDrawnSet) {
 			if (this.#drawnSet.has(idx)) {
@@ -1052,21 +1052,22 @@ export class Engine {
 			}
 		}
 
-		// Swap double-buffered sets to avoid per-frame Set allocation
+		// O(1) swap: `#drawnSet` becomes the next frame's `#prevDrawnSet`, and the old
+		// `#prevDrawnSet` is cleared at the start of the next draw.
 		const tmp = this.#prevDrawnSet
-		this.#prevDrawnSet = this.#prevDrawnSetSwap
-		this.#prevDrawnSetSwap = tmp
-		this.#prevDrawnSetSwap.clear()
-		for (const idx of this.#drawnSet) {
-			this.#prevDrawnSet.add(idx)
-		}
+		this.#prevDrawnSet = this.#drawnSet
+		this.#drawnSet = tmp
 
-		for (const [idx, tile] of this.#tiles.entries()) {
-			if (tile._deleteAt && (now - tile._deleteAt) / 1000 > this.#deleteAfterSeconds) {
-				if (this.#isTileInViewport(idx)) {
-					tile._deleteAt = now
-				} else {
-					this.#deleteTile(idx)
+		if (now - this.#lastEvictCheck >= 500) {
+			this.#lastEvictCheck = now
+			const expiryMs = this.#deleteAfterSeconds * 1000
+			for (const [idx, tile] of this.#tiles) {
+				if (tile._deleteAt && now - tile._deleteAt > expiryMs) {
+					if (this.#isTileInViewport(idx)) {
+						tile._deleteAt = now
+					} else {
+						this.#deleteTile(idx)
+					}
 				}
 			}
 		}
@@ -1263,14 +1264,28 @@ export class Engine {
 
 	/** Frees every tile entry of a released image, aborting its in-flight loads. @internal */
 	#releaseTiles(image: Image): void {
-		for (let i = image._startOffset; i < image._endOffset; i++) {
-			const request = this.#requests.get(i)
-			if (request !== undefined) {
+		const start = image._startOffset
+		const end = image._endOffset
+		let hadRequest = false
+		for (const [i, request] of this.#requests) {
+			if (i >= start && i < end) {
 				abortDownload(request)
+				this.#requests.delete(i)
+				hadRequest = true
 			}
-			this.#baseTiles.delete(i)
-			this.#deleteRequest(i)
-			this.#deleteTile(i)
+		}
+		for (const i of this.#baseTiles) {
+			if (i >= start && i < end) {
+				this.#baseTiles.delete(i)
+			}
+		}
+		for (const i of this.#tiles.keys()) {
+			if (i >= start && i < end) {
+				this.#deleteTile(i)
+			}
+		}
+		if (hadRequest && this.#requests.size === 0) {
+			this.micrio._loading.set(false)
 		}
 	}
 

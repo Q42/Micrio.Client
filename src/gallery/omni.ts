@@ -273,7 +273,6 @@ export class OmniUI {
 
 		this.#initSwiper()
 		image.omni = this
-		preload(startIdx)
 
 		this.#cleanups.push(
 			image.state.layer.subscribe(() => {
@@ -495,14 +494,14 @@ export class OmniUI {
 				image.state.layerCompare.set(undefined)
 			}
 		}
-		syncLayerMode(omni.layerMode)
 		this.#cleanups.push(() => {
 			clearCompareUi()
 			image.state.layerCompare.set(undefined)
 		})
 
 		// The editor toggles dial & layer comparison settings on the live image, so follow
-		// the settings store rather than reading them once at setup.
+		// the settings store rather than reading them once at setup. (Subscribing fires
+		// synchronously with the initial settings, seeding `syncLayerMode` once.)
 		let shownDegrees = Boolean(omni.showDegrees)
 		this.#cleanups.push(
 			image._settings.subscribe((s) => {
@@ -569,7 +568,6 @@ export class OmniUI {
 					return d
 				})
 			}
-			printLayerMenu()
 			this.#cleanups.push(image.state.layer.subscribe(printLayerMenu))
 		}
 	}
@@ -620,7 +618,6 @@ export class OmniUI {
 				this.#isFullWidth = v ? Math.round(v[2] * 1000) / 1000 >= 1 : true
 			}
 		}
-		syncFullWidth(this.#image.state.$view)
 		this.#cleanups.push(this.#image.state.view.subscribe(syncFullWidth))
 
 		micrio._engine._noPinchPan = true

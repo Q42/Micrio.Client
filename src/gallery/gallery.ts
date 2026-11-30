@@ -45,6 +45,12 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	#parentImage!: MicrioImage
 	/** @internal */
 	#_ul: HTMLElement | null = null
+	#trackFillEl: HTMLElement | null = null
+	#tickEls: HTMLElement[] = []
+	#tickPages: number[] = []
+	#handleEl: HTMLElement | null = null
+	#handleLabelEl: HTMLElement | null = null
+	#hoverLabelEl: HTMLElement | null = null
 	#prevBtn: MicrioElement | null = null
 	#nextBtn: MicrioElement | null = null
 	/** @internal */
@@ -281,7 +287,11 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	/** Tracks hover position on scrubber (when not dragging). */
 	#scrubPointerMove = (e: PointerEvent | TouchEvent) => {
 		if (!this.#dragging) {
-			this.#hoverIdx = this.#getScrubXPercIdx(e)[1]
+			const nextHover = this.#getScrubXPercIdx(e)[1]
+			if (nextHover === this.#hoverIdx) {
+				return
+			}
+			this.#hoverIdx = nextHover
 		}
 		this.#updateScrubber()
 	}
@@ -581,6 +591,11 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// A book requested while another is still animating would leave the first
 		// one's frame queued forever, and every later frame would keep running it
 		this.#book3d?._stop()
+		const visibleBookImages = new Set<MicrioImage>()
+		const imagesById = new Map<string, MicrioImage>()
+		for (const img of this.#images) {
+			imagesById.set(img.id, img)
+		}
 		const book3d = (this.#book3d = new BookViewer({
 			_canvas: micrio.canvas.element,
 			_images: items,
@@ -593,14 +608,26 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 				void this.#goto(p)
 			},
 			_onDraw: (_drawn: { id: string; bounds: [number, number, number, number] }[]) => {
-				for (const img of this.#images) {
-					const drawn = _drawn.find((d) => d.id === img.id)
-					img.visible.set(Boolean(drawn))
-					if (drawn) {
-						if (!img.camera._getXYDirectOverride) {
-							book3d._hookImageBook3d(img)
-						}
-						img.state.view.update(() => drawn.bounds)
+				const nextVisible = new Set<MicrioImage>()
+				for (const drawn of _drawn) {
+					const img = imagesById.get(drawn.id)
+					if (!img) {
+						continue
+					}
+					nextVisible.add(img)
+					if (!visibleBookImages.has(img)) {
+						visibleBookImages.add(img)
+						img.visible.set(true)
+					}
+					if (!img.camera._getXYDirectOverride) {
+						book3d._hookImageBook3d(img)
+					}
+					img.state.view.set(drawn.bounds)
+				}
+				for (const img of visibleBookImages) {
+					if (!nextVisible.has(img)) {
+						visibleBookImages.delete(img)
+						img.visible.set(false)
 					}
 				}
 			},
@@ -678,28 +705,35 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		ul.addEventListener('touchstart', this.#scrubStart, { passive: false })
 
 		const trackFill = createElement('span')
+		this.#trackFillEl = trackFill
 		createElement('span', { parent: ul, children: [trackFill] })
 
-		createElement('span', {
-			parent: ul,
-			children: Array.from({ length: total }, (_, i) => {
-				if (dense && i % tickStep !== 0 && i !== total - 1) {
-					return null
-				}
-				return createElement('span', {
+		const tickEls: HTMLElement[] = []
+		const tickPages: number[] = []
+		for (let i = 0; i < total; i++) {
+			if (dense && i % tickStep !== 0 && i !== total - 1) {
+				continue
+			}
+			tickPages.push(i)
+			tickEls.push(
+				createElement('span', {
 					attrs: dense && i % (tickStep * 5) === 0 ? { 'data-major': '' } : {},
 					style: { left: `${total > 1 ? (i / (total - 1)) * 100 : 50}%` },
-				})
-			}),
-		})
+				}),
+			)
+		}
+		this.#tickEls = tickEls
+		this.#tickPages = tickPages
+		createElement('span', { parent: ul, children: tickEls })
 
-		createElement('button', {
+		this.#handleEl = createElement('button', {
 			parent: ul,
 			props: { role: 'slider', tabIndex: 0 },
 			attrs: { 'aria-label': 'Gallery position', 'aria-valuemin': '1', 'aria-valuemax': String(total) },
 		})
 
-		createElement('span', { parent: ul })
+		this.#handleLabelEl = createElement('span', { parent: ul })
+		this.#hoverLabelEl = createElement('span', { attrs: { 'data-part': 'hover-label' } })
 
 		const nextBtn = createElement('micrio-button', {
 			parent: this,
@@ -732,74 +766,59 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		}
 		const curr = this.#currentPage
 		const dense = total > 24
-		const tickStep = dense ? Math.max(1, Math.ceil(total / 24)) : 1
 		const fillPct = total > 1 ? (curr / (total - 1)) * 100 : 0
 		const left = this.#_ul && !this.#dragging ? this.#getX(curr) : this.#_left
 
-		const trackFill = this.querySelector<HTMLElement>('ul > :first-child > span')
+		const trackFill = this.#trackFillEl
 		if (trackFill) {
-			// This runs on every pointer move over the scrubber; an unchanged width is a layout
-			// invalidation and a style write for nothing.
 			const width = `${fillPct}%`
 			if (trackFill.style.width !== width) {
 				trackFill.style.width = width
 			}
 		}
 
-		const allTicks = this.querySelectorAll('ul > :nth-child(2) > span')
-		// The list has to stay 1:1 with the ticks `#buildScrubber` actually created (dense albums
-		// only render every `tickStep`-th page plus the last one). Including `i === curr` here added
-		// a phantom entry whenever the current page is off that grid, which shifted every later tick
-		// by one — so the active/hover marks landed on the wrong pages.
-		const visibleTicks: number[] = []
-		for (let i = 0; i < total; i++) {
-			if (!dense || i % tickStep === 0 || i === total - 1) {
-				visibleTicks.push(i)
-			}
-		}
-		for (const [idx, tick] of Array.from(allTicks).entries()) {
-			const i = visibleTicks[idx]
-			if (i === undefined) {
-				continue
-			}
+		for (let idx = 0; idx < this.#tickEls.length; idx++) {
+			const i = this.#tickPages[idx]
+			const tick = this.#tickEls[idx]
 			tick.toggleAttribute('data-active', i === curr)
 			tick.toggleAttribute('data-hover', i === this.#hoverIdx)
 		}
 
-		const handle = this.querySelector<HTMLElement>('ul > button')
+		const handle = this.#handleEl
 		if (handle) {
-			handle.style.left = `${left}px`
+			const leftPx = `${left}px`
+			if (handle.style.left !== leftPx) {
+				handle.style.left = leftPx
+			}
 			handle.classList.toggle('dragging', this.#dragging)
 			handle.setAttribute('aria-valuenow', String(curr + 1))
 		}
 
-		const hl = this.querySelector<HTMLElement>('ul > button + span')
+		const hl = this.#handleLabelEl
 		if (hl) {
-			hl.style.left = `${left}px`
+			const leftPx = `${left}px`
+			if (hl.style.left !== leftPx) {
+				hl.style.left = leftPx
+			}
 			hl.classList.toggle('dragging', this.#dragging)
-			// Both the label and the page count only change with the current page, so they are
-			// computed once here instead of summing every page on each pointer move.
 			const label = this.#pageLabel(curr)
 			if (hl.dataset.page !== label) {
 				hl.dataset.page = label
-				// The label is 1-based image numbers, so the total has to be the number of
-				// images (actual pages), not the number of pages/spreads the bar navigates.
 				hl.textContent = label + (dense ? ` / ${this.#images.length}` : '')
 			}
 		}
 
-		let hoverLabel = this.querySelector<HTMLElement>('[data-part="hover-label"]')
-		if (this.#hoverIdx >= 0 && this.#hoverIdx !== curr && !this.#dragging) {
-			if (!hoverLabel) {
-				hoverLabel = createElement('span', {
-					attrs: { 'data-part': 'hover-label' },
-					parent: this.querySelector('ul') ?? undefined,
-				})
+		const hoverLabel = this.#hoverLabelEl
+		if (hoverLabel) {
+			if (this.#hoverIdx >= 0 && this.#hoverIdx !== curr && !this.#dragging) {
+				if (!hoverLabel.isConnected) {
+					this.#_ul?.append(hoverLabel)
+				}
+				hoverLabel.style.left = `${total > 1 ? (this.#hoverIdx / (total - 1)) * 100 : 50}%`
+				hoverLabel.textContent = this.#pageLabel(this.#hoverIdx)
+			} else if (hoverLabel.isConnected) {
+				hoverLabel.remove()
 			}
-			hoverLabel.style.left = `${total > 1 ? (this.#hoverIdx / (total - 1)) * 100 : 50}%`
-			hoverLabel.textContent = this.#pageLabel(this.#hoverIdx)
-		} else {
-			hoverLabel?.remove()
 		}
 
 		if (this.#prevBtn) {

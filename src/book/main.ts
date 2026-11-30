@@ -4,7 +4,7 @@ import { PaperRenderer } from './rendering/renderer'
 import { InputHandler } from './input/input'
 import { OrbitCamera } from './core/orbit-camera'
 import { Vec3 } from './core/vec3'
-import { Mat4 } from '$render/mat'
+import type { Mat4 } from '$render/mat'
 import { Frame } from '$core/frame'
 import { createMachine, type Machine } from '$core/machine'
 import { gotoInitial, reduceGoto, type GotoEvent, type GotoState } from './goto-state'
@@ -45,7 +45,7 @@ import type { Models } from '$types/models'
 import { rayIntersectMeshes } from './geometry/raycast'
 import {
 	uvToWorldPosition,
-	sampleMeshPosition,
+	computeVisibleUvBounds,
 	projectWorldToScreen,
 	type UvWorldResult,
 	type TexRegion,
@@ -134,6 +134,7 @@ export class BookViewer {
 
 	#pageCount = 0
 	#pageAspects: Float32Array = new Float32Array(0)
+	#progressScratch: Float32Array = new Float32Array(0)
 
 	/** When true, textures are rendered at their native aspect ratio within each page. */
 	#useIndividualAspects = false
@@ -695,30 +696,20 @@ export class BookViewer {
 		return { uMin: arr[o], vMin: arr[o + 1], fU: arr[o + 2], fV: arr[o + 3] }
 	}
 
-	#getViewProjection(): { perspective: Mat4; viewProj: Mat4; clientWidth: number; clientHeight: number } | null {
+	#getViewProjection(): { viewProj: Mat4; clientWidth: number; clientHeight: number } | null {
 		const canvas = this.#renderer._getCanvas()
-		const { clientWidth } = canvas
-		const { clientHeight } = canvas
+		const { clientWidth, clientHeight } = canvas
 		if (clientWidth <= 0 || clientHeight <= 0) {
 			return null
 		}
 
-		const view = this.#camera._getViewMatrix()
 		const aspect = canvas.width / Math.max(1, canvas.height)
-		const perspective = new Mat4()
-		perspective._perspective(Math.PI * 0.25, aspect, 0.1, 50)
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build
-		// `perspective·view` by copying the view first, then multiplying by proj.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(perspective)
-
-		return { perspective, viewProj, clientWidth, clientHeight }
+		const viewProj = this.#camera._getViewProjectionMatrix(aspect)
+		return { viewProj, clientWidth, clientHeight }
 	}
 
 	#projectTextureToScreen(point: Vec3): {
 		screen: { x: number; y: number }
-		perspective: Mat4
 		viewProj: Mat4
 		clientWidth: number
 		clientHeight: number
@@ -1533,49 +1524,15 @@ export class BookViewer {
 		vp: { viewProj: Mat4; clientWidth: number; clientHeight: number },
 		steps: number,
 	): [number, number, number, number] | null {
-		const mesh = this.#meshes[pageIndex]
-		const region = this.#textureRegion(pageIndex, side)
-		let maxU = -Infinity,
-			maxV = -Infinity,
-			minU = Infinity,
-			minV = Infinity
-		let visible = 0
-
-		for (let i = 0; i <= steps; i++) {
-			const u = i / steps
-			for (let j = 0; j <= steps; j++) {
-				const v = j / steps
-				const point = sampleMeshPosition(mesh, u, v, side, region)
-				if (!point) {
-					continue
-				}
-				const screen = projectWorldToScreen(point, vp.viewProj, vp.clientWidth, vp.clientHeight)
-				if (!screen) {
-					continue
-				}
-				if (screen.x < 0 || screen.x > vp.clientWidth || screen.y < 0 || screen.y > vp.clientHeight) {
-					continue
-				}
-				if (u < minU) {
-					minU = u
-				}
-				if (v < minV) {
-					minV = v
-				}
-				if (u > maxU) {
-					maxU = u
-				}
-				if (v > maxV) {
-					maxV = v
-				}
-				visible++
-			}
-		}
-
-		if (visible === 0) {
-			return null
-		}
-		return [minU, minV, maxU - minU, maxV - minV]
+		return computeVisibleUvBounds(
+			this.#meshes[pageIndex],
+			side,
+			this.#textureRegion(pageIndex, side),
+			vp.viewProj,
+			vp.clientWidth,
+			vp.clientHeight,
+			steps,
+		)
 	}
 
 	#frame = (time: number): void => {
@@ -1610,7 +1567,10 @@ export class BookViewer {
 			PAGE_THICKNESS,
 		)
 
-		const progress = new Float32Array(this.#pageCount)
+		if (this.#progressScratch.length !== this.#pageCount) {
+			this.#progressScratch = new Float32Array(this.#pageCount)
+		}
+		const progress = this.#progressScratch
 		for (let pi = 0; pi < this.#pageCount; pi++) {
 			progress[pi] = this.#flipAnimator._getPageProgress(pi)
 		}
@@ -1677,30 +1637,22 @@ export class BookViewer {
 			return
 		}
 
-		for (let pi = 0; pi < this.#pageCount; pi++) {
-			if (!this.#activePageSet.has(pi)) {
-				continue
-			}
-			if (this.#flipAnimator._isPageAnimating(pi) || this.#flipAnimator._isPageDragging(pi)) {
-				continue
-			}
-
+		for (const pi of this.#activePageSet) {
 			const pos = this.#meshes[pi]._positions
 			const prev = this.#prevPositions[pi]
-			let maxDelta = 0
-			for (let i = 0; i < pos.length; i++) {
-				const d = Math.abs(pos[i] - prev[i])
-				if (d > maxDelta) {
-					maxDelta = d
+			if (!this.#flipAnimator._isPageAnimating(pi) && !this.#flipAnimator._isPageDragging(pi)) {
+				let maxDelta = 0
+				for (let i = 0; i < pos.length; i++) {
+					const d = Math.abs(pos[i] - prev[i])
+					if (d > maxDelta) {
+						maxDelta = d
+					}
+				}
+				if (maxDelta < DELTA_IDLE_THRESHOLD) {
+					this.#activePageSet.delete(pi)
 				}
 			}
-			if (maxDelta < DELTA_IDLE_THRESHOLD) {
-				this.#activePageSet.delete(pi)
-			}
-		}
-
-		for (let pi = 0; pi < this.#pageCount; pi++) {
-			this.#prevPositions[pi].set(this.#meshes[pi]._positions)
+			prev.set(pos)
 		}
 	}
 
@@ -1871,17 +1823,8 @@ export class BookViewer {
 	}
 
 	#updateViewportClamp(): void {
-		const near = 0.1
-		const far = 50
 		const canvasSize = this.#renderer._getCanvasSize()
-		const proj = new Mat4()
-		proj._perspective(Math.PI * 0.25, canvasSize.width / Math.max(1, canvasSize.height), near, far)
-		const view = this.#camera._getViewMatrix()
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build
-		// `proj·view` by copying the view first, then multiplying by proj.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(proj)
+		const viewProj = this.#camera._getViewProjectionMatrix(canvasSize.width / Math.max(1, canvasSize.height))
 		const screenBounds = this.#renderer._getBoundingBoxScreenBounds(viewProj)
 		if (screenBounds) {
 			const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT

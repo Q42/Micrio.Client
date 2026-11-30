@@ -158,8 +158,13 @@ class MicrioSubtitles extends MicrioElement<SubtitlesProps> {
 			this.#currentCue = undefined
 			return
 		}
-		const cue = this.#cues.find((e) => e.start <= this.#currentTime && e.end >= this.#currentTime)
-		if (cue === this.#currentCue) {
+		const t = this.#currentTime
+		const cur = this.#currentCue
+		if (cur && cur.start <= t && cur.end >= t) {
+			return
+		}
+		const cue = this.#cues.find((e) => e.start <= t && e.end >= t)
+		if (cue === cur) {
 			return
 		}
 		this.#currentCue = cue

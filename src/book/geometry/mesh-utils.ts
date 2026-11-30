@@ -1,4 +1,3 @@
-import { Vec3 } from '../core/vec3'
 import { GRID_COLS, GRID_ROWS } from '../core/settings'
 export { GRID_COLS, GRID_ROWS, VERTEX_COUNT } from '../core/settings'
 
@@ -33,37 +32,51 @@ export function computeVertexNormals(
 	positions: Float32Array,
 	triangles: TriangleData[],
 	vertexCount: number,
+	out?: Float32Array,
 ): Float32Array {
-	const normals = new Float32Array(vertexCount * 3)
-	const counts = new Float32Array(vertexCount)
+	const normals = out && out.length === vertexCount * 3 ? out : new Float32Array(vertexCount * 3)
+	if (out === normals) {
+		normals.fill(0)
+	}
 	for (const tri of triangles) {
-		const [i0, i1, i2] = tri._indices
-		const p0 = new Vec3(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2])
-		const p1 = new Vec3(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2])
-		const p2 = new Vec3(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2])
-		const e1 = new Vec3()._copy(p1)._sub(p0)
-		const e2 = new Vec3()._copy(p2)._sub(p0)
-		const n = new Vec3()._copy(e1)._cross(e2)
-		for (const idx of [i0, i1, i2]) {
-			normals[idx * 3] += n._x
-			normals[idx * 3 + 1] += n._y
-			normals[idx * 3 + 2] += n._z
-			counts[idx]++
-		}
+		const ind = tri._indices
+		const i0 = ind[0] * 3
+		const i1 = ind[1] * 3
+		const i2 = ind[2] * 3
+		const p0x = positions[i0]
+		const p0y = positions[i0 + 1]
+		const p0z = positions[i0 + 2]
+		const e1x = positions[i1] - p0x
+		const e1y = positions[i1 + 1] - p0y
+		const e1z = positions[i1 + 2] - p0z
+		const e2x = positions[i2] - p0x
+		const e2y = positions[i2 + 1] - p0y
+		const e2z = positions[i2 + 2] - p0z
+		const nx = e1y * e2z - e1z * e2y
+		const ny = e1z * e2x - e1x * e2z
+		const nz = e1x * e2y - e1y * e2x
+		normals[i0] += nx
+		normals[i0 + 1] += ny
+		normals[i0 + 2] += nz
+		normals[i1] += nx
+		normals[i1 + 1] += ny
+		normals[i1 + 2] += nz
+		normals[i2] += nx
+		normals[i2 + 1] += ny
+		normals[i2 + 2] += nz
 	}
 	for (let i = 0; i < vertexCount; i++) {
-		const cnt = counts[i]
-		if (cnt > 0) {
-			const inv = 1 / cnt
-			let nx = normals[i * 3] * inv
-			let ny = normals[i * 3 + 1] * inv
-			let nz = normals[i * 3 + 2] * inv
-			const len = Math.hypot(nx, ny, nz)
-			if (len > 1e-9) {
-				normals[i * 3] = nx / len
-				normals[i * 3 + 1] = ny / len
-				normals[i * 3 + 2] = nz / len
-			}
+		const b = i * 3
+		const nx = normals[b]
+		const ny = normals[b + 1]
+		const nz = normals[b + 2]
+		// oxlint-disable-next-line unicorn/prefer-modern-math-apis -- hot per-vertex normal pass; Math.sqrt avoids 3-arg Math.hypot overhead
+		const len = Math.sqrt(nx * nx + ny * ny + nz * nz)
+		if (len > 1e-9) {
+			const inv = 1 / len
+			normals[b] = nx * inv
+			normals[b + 1] = ny * inv
+			normals[b + 2] = nz * inv
 		}
 	}
 	return normals

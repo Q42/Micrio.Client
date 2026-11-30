@@ -1,5 +1,5 @@
 import type { PaperMesh } from '../geometry/paper-mesh'
-import { Mat4 } from '$render/mat'
+import type { Mat4 } from '$render/mat'
 import type { OrbitCamera } from '../core/orbit-camera'
 import {
 	FRONT_COLOR,
@@ -130,9 +130,13 @@ export class PaperRenderer {
 
 	#activePreset: string = LIGHTING_PRESET
 	#presetParams: Record<string, number> = {}
+	#staticLighting: ReturnType<typeof computeLighting> | null = null
 	#pointLightPosData: Float32Array = new Float32Array(8 * 3)
 	#pointLightColorData: Float32Array = new Float32Array(8 * 3)
 	#pointLightIntensityData: Float32Array = new Float32Array(8)
+	#drawOrderScratch: { md: MeshData; y: number }[] = []
+	#staticPagesScratch: MeshData[] = []
+	#animPagesScratch: MeshData[] = []
 
 	public _tiltShiftEnabled: boolean = TILT_SHIFT_ENABLED
 
@@ -171,6 +175,7 @@ export class PaperRenderer {
 	#bboxIsSet = false
 	#bboxMin: Float32Array = new Float32Array(3)
 	#bboxMax: Float32Array = new Float32Array(3)
+	#bboxCorners: Float32Array = new Float32Array(24)
 
 	constructor(gl: WebGL2RenderingContext) {
 		this.#gl = gl
@@ -256,11 +261,23 @@ export class PaperRenderer {
 		gl.enable(gl.DEPTH_TEST)
 		gl.depthFunc(gl.LESS)
 
+		// Bind constant texture-unit sampler assignments once for the paper program
+		gl.useProgram(this.#paperProgram)
+		gl.uniform1i(this.#paperULoc._frontTexture, 0)
+		gl.uniform1i(this.#paperULoc._backTexture, 1)
+		gl.uniform1i(this.#paperULoc._frontHiResA, 2)
+		gl.uniform1i(this.#paperULoc._backHiResA, 3)
+		gl.uniform1i(this.#paperULoc._frontHiResB, 4)
+		gl.uniform1i(this.#paperULoc._backHiResB, 5)
+
 		this.#blurHProgram = createGLProgram(gl, fullscreenVertSrc, blurHFragSrc)
 		this.#blurHULoc._sceneTex = getUniform('A', this.#blurHProgram)
 		this.#blurHULoc._texelSize = getUniform('B', this.#blurHProgram)
 		this.#blurHULoc._blurRadius = getUniform('C', this.#blurHProgram)
 		this.#blurHULoc._weights = getUniform('D[0]', this.#blurHProgram)
+		gl.useProgram(this.#blurHProgram)
+		gl.uniform1i(this.#blurHULoc._sceneTex, 0)
+		gl.uniform1fv(this.#blurHULoc._weights, this.#blurWeights)
 
 		this.#blurVProgram = createGLProgram(gl, fullscreenVertSrc, blurVFragSrc)
 		this.#blurVULoc._blurTex = getUniform('A', this.#blurVProgram)
@@ -271,6 +288,10 @@ export class PaperRenderer {
 		this.#blurVULoc._blurRadius = getUniform('F', this.#blurVProgram)
 		this.#blurVULoc._blurFalloff = getUniform('G', this.#blurVProgram)
 		this.#blurVULoc._weights = getUniform('H[0]', this.#blurVProgram)
+		gl.useProgram(this.#blurVProgram)
+		gl.uniform1i(this.#blurVULoc._blurTex, 0)
+		gl.uniform1i(this.#blurVULoc._sharpTex, 1)
+		gl.uniform1fv(this.#blurVULoc._weights, this.#blurWeights)
 
 		this.#quadVAO = this.#createFullscreenQuad()
 	}
@@ -383,6 +404,7 @@ export class PaperRenderer {
 		} else {
 			this.#presetParams = { ...this.#presetParams, ...params }
 		}
+		this.#staticLighting = null
 	}
 
 	_isLightingAnimated(): boolean {
@@ -454,20 +476,20 @@ export class PaperRenderer {
 	#drawPage(md: MeshData): void {
 		const gl = this.#gl
 		const pageIdx = md._pageIndex
+		const fallback = this.#whiteTexture
 
-		const binds: [(WebGLTexture | null)[], WebGLUniformLocation | null][] = [
-			[this.#frontTextures, this.#paperULoc._frontTexture],
-			[this.#backTextures, this.#paperULoc._backTexture],
-			[this.#frontHiResATextures, this.#paperULoc._frontHiResA],
-			[this.#backHiResATextures, this.#paperULoc._backHiResA],
-			[this.#frontHiResBTextures, this.#paperULoc._frontHiResB],
-			[this.#backHiResBTextures, this.#paperULoc._backHiResB],
-		]
-		for (let i = 0; i < binds.length; i++) {
-			gl.activeTexture(gl.TEXTURE0 + i)
-			gl.bindTexture(gl.TEXTURE_2D, binds[i][0][pageIdx] ?? this.#whiteTexture)
-			gl.uniform1i(binds[i][1], i)
-		}
+		gl.activeTexture(gl.TEXTURE0)
+		gl.bindTexture(gl.TEXTURE_2D, this.#frontTextures[pageIdx] ?? fallback)
+		gl.activeTexture(gl.TEXTURE1)
+		gl.bindTexture(gl.TEXTURE_2D, this.#backTextures[pageIdx] ?? fallback)
+		gl.activeTexture(gl.TEXTURE2)
+		gl.bindTexture(gl.TEXTURE_2D, this.#frontHiResATextures[pageIdx] ?? fallback)
+		gl.activeTexture(gl.TEXTURE3)
+		gl.bindTexture(gl.TEXTURE_2D, this.#backHiResATextures[pageIdx] ?? fallback)
+		gl.activeTexture(gl.TEXTURE4)
+		gl.bindTexture(gl.TEXTURE_2D, this.#frontHiResBTextures[pageIdx] ?? fallback)
+		gl.activeTexture(gl.TEXTURE5)
+		gl.bindTexture(gl.TEXTURE_2D, this.#backHiResBTextures[pageIdx] ?? fallback)
 
 		gl.uniform1f(this.#paperULoc._frontBlendA, this.#frontBlendA[pageIdx])
 		gl.uniform1f(this.#paperULoc._frontBlendB, this.#frontBlendB[pageIdx])
@@ -491,7 +513,6 @@ export class PaperRenderer {
 		)
 
 		gl.bindVertexArray(md._vao)
-		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, md._indexEBO)
 		gl.drawElements(gl.TRIANGLES, md._indexCount, gl.UNSIGNED_INT, 0)
 	}
 
@@ -578,11 +599,15 @@ export class PaperRenderer {
 	_resize(): void {
 		const gl = this.#gl
 		const dpr = window.devicePixelRatio || 1
-		const displayW = this.#canvas.clientWidth
-		const displayH = this.#canvas.clientHeight
-		this.#canvas.width = Math.floor(displayW * dpr)
-		this.#canvas.height = Math.floor(displayH * dpr)
-		gl.viewport(0, 0, this.#canvas.width, this.#canvas.height)
+		const nextW = Math.floor(this.#canvas.clientWidth * dpr)
+		const nextH = Math.floor(this.#canvas.clientHeight * dpr)
+		if (nextW === this.#canvas.width && nextH === this.#canvas.height) {
+			gl.viewport(0, 0, nextW, nextH)
+			return
+		}
+		this.#canvas.width = nextW
+		this.#canvas.height = nextH
+		gl.viewport(0, 0, nextW, nextH)
 		// The attachments held the old, larger size, so they are deleted rather than dropped:
 		// `#ensureFbos` recreates them for the new drawing buffer on the next draw.
 		this.#deleteFbos()
@@ -610,21 +635,7 @@ export class PaperRenderer {
 	}
 
 	_getBoundingBoxCorners(): Float32Array | null {
-		if (!this.#bboxIsSet) {
-			return null
-		}
-		const min = this.#bboxMin
-		const max = this.#bboxMax
-		const corners = new Float32Array(24)
-		corners.set([min[0], min[1], min[2]]) // 0: ---
-		corners.set([max[0], min[1], min[2]], 3) // 1: +--
-		corners.set([max[0], min[1], max[2]], 6) // 2: ++-
-		corners.set([min[0], min[1], max[2]], 9) // 3: -+-
-		corners.set([min[0], max[1], min[2]], 12) // 4: --+
-		corners.set([max[0], max[1], min[2]], 15) // 5: +-+
-		corners.set([max[0], max[1], max[2]], 18) // 6: +++
-		corners.set([min[0], max[1], max[2]], 21) // 7: -++
-		return corners
+		return this.#bboxIsSet ? this.#bboxCorners : null
 	}
 
 	_getCanvasSize(): { width: number; height: number } {
@@ -685,27 +696,83 @@ export class PaperRenderer {
 
 	_setBoundingBox(min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }): void {
 		this.#bboxIsSet = true
-		this.#bboxMin.set([min.x, min.y, min.z])
-		this.#bboxMax.set([max.x, max.y, max.z])
+		this.#bboxMin[0] = min.x
+		this.#bboxMin[1] = min.y
+		this.#bboxMin[2] = min.z
+		this.#bboxMax[0] = max.x
+		this.#bboxMax[1] = max.y
+		this.#bboxMax[2] = max.z
+		const c = this.#bboxCorners
+		c[0] = min.x
+		c[1] = min.y
+		c[2] = min.z
+		c[3] = max.x
+		c[4] = min.y
+		c[5] = min.z
+		c[6] = max.x
+		c[7] = min.y
+		c[8] = max.z
+		c[9] = min.x
+		c[10] = min.y
+		c[11] = max.z
+		c[12] = min.x
+		c[13] = max.y
+		c[14] = min.z
+		c[15] = max.x
+		c[16] = max.y
+		c[17] = min.z
+		c[18] = max.x
+		c[19] = max.y
+		c[20] = max.z
+		c[21] = min.x
+		c[22] = max.y
+		c[23] = max.z
 	}
 
-	#computeDrawOrder(): MeshData[] {
-		if (this.#flipProgress.length === 0) {
-			return this.#meshDatas
+	#computeDrawOrder(): { staticPages: MeshData[]; animPages: MeshData[] } {
+		const staticPages = this.#staticPagesScratch
+		const animPages = this.#animPagesScratch
+		staticPages.length = 0
+		animPages.length = 0
+
+		const fp = this.#flipProgress
+		if (fp.length === 0) {
+			for (const md of this.#meshDatas) {
+				staticPages.push(md)
+			}
+			return { staticPages, animPages }
 		}
 
 		const pageCount = this.#meshDatas.length
 		const totalStackHeight = pageCount * PAGE_THICKNESS
-		const weightFactor = computeWeightFactor(this.#flipProgress, pageCount)
+		const weightFactor = computeWeightFactor(fp, pageCount)
 
-		const pagesByY = this.#meshDatas.map((md) => {
+		const scratch = this.#drawOrderScratch
+		for (let i = 0; i < pageCount; i++) {
+			const md = this.#meshDatas[i]
 			const pi = md._pageIndex
-			const y = computePageSpineY(pi, this.#flipProgress[pi], weightFactor, totalStackHeight, pageCount, PAGE_THICKNESS)
-			return { md, y }
-		})
+			const y = computePageSpineY(pi, fp[pi], weightFactor, totalStackHeight, pageCount, PAGE_THICKNESS)
+			const slot = scratch[i] as { md: MeshData; y: number } | undefined
+			if (slot !== undefined) {
+				slot.md = md
+				slot.y = y
+			} else {
+				scratch[i] = { md, y }
+			}
+		}
+		scratch.length = pageCount
 
-		pagesByY.sort((a, b) => b.y - a.y)
-		return pagesByY.map((e) => e.md)
+		scratch.sort((a, b) => b.y - a.y)
+		for (let i = 0; i < pageCount; i++) {
+			const { md } = scratch[i]
+			const pi = md._pageIndex
+			if (fp.length > pi && fp[pi] > 0 && fp[pi] < 1) {
+				animPages.push(md)
+			} else {
+				staticPages.push(md)
+			}
+		}
+		return { staticPages, animPages }
 	}
 
 	#computeBlurWeights(): Float32Array {
@@ -725,18 +792,18 @@ export class PaperRenderer {
 	_render(camera: OrbitCamera): void {
 		const gl = this.#gl
 
-		const view = camera._getViewMatrix()
 		const aspect = this.#canvas.width / Math.max(1, this.#canvas.height)
-		const proj = new Mat4()
-		proj._perspective(Math.PI * 0.25, aspect, 0.1, 50)
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build `proj·view`
-		// by copying the view first and then multiplying by the projection.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(proj)
+		const viewProj = camera._getViewProjectionMatrix(aspect)
 
-		const time = performance.now() / 1000
-		const lighting = computeLighting(this.#activePreset, this.#presetParams, time)
+		let lighting: ReturnType<typeof computeLighting>
+		if (this._isLightingAnimated()) {
+			lighting = computeLighting(this.#activePreset, this.#presetParams, performance.now() / 1000)
+		} else {
+			if (!this.#staticLighting) {
+				this.#staticLighting = computeLighting(this.#activePreset, this.#presetParams, 0)
+			}
+			lighting = this.#staticLighting
+		}
 
 		gl.clearColor(0, 0, 0, 0)
 
@@ -769,20 +836,14 @@ export class PaperRenderer {
 			this.#pointLightPosData.set(lighting._pointLightPos)
 			this.#pointLightColorData.set(lighting._pointLightColor)
 			this.#pointLightIntensityData.set(lighting._pointLightIntensity)
+			gl.uniform3fv(this.#paperULoc._pointLightPos, this.#pointLightPosData)
+			gl.uniform3fv(this.#paperULoc._pointLightColor, this.#pointLightColorData)
+			gl.uniform1fv(this.#paperULoc._pointLightIntensity, this.#pointLightIntensityData)
 		}
-		gl.uniform3fv(this.#paperULoc._pointLightPos, this.#pointLightPosData)
-		gl.uniform3fv(this.#paperULoc._pointLightColor, this.#pointLightColorData)
-		gl.uniform1fv(this.#paperULoc._pointLightIntensity, this.#pointLightIntensityData)
 
 		gl.disable(gl.CULL_FACE)
 
-		const allPages = this.#computeDrawOrder()
-
-		const isAnimating = (pi: number) =>
-			this.#flipProgress.length > pi && this.#flipProgress[pi] > 0 && this.#flipProgress[pi] < 1
-
-		const staticPages = allPages.filter((md) => !isAnimating(md._pageIndex))
-		const animPages = allPages.filter((md) => isAnimating(md._pageIndex))
+		const { staticPages, animPages } = this.#computeDrawOrder()
 
 		// Static pages: front-to-back (no offset, early-Z eliminates overdraw)
 		for (const page of staticPages) {
@@ -804,8 +865,6 @@ export class PaperRenderer {
 
 		gl.bindVertexArray(null)
 
-		gl.disable(gl.POLYGON_OFFSET_FILL)
-
 		if (fbos) {
 			const texelX = 1 / this.#canvas.width
 			const texelY = 1 / this.#canvas.height
@@ -823,10 +882,8 @@ export class PaperRenderer {
 			gl.disable(gl.DEPTH_TEST)
 
 			gl.useProgram(this.#blurHProgram)
-			gl.uniform1i(this.#blurHULoc._sceneTex, 0)
 			gl.uniform2f(this.#blurHULoc._texelSize, texelX, texelY)
 			gl.uniform1f(this.#blurHULoc._blurRadius, blurRadius)
-			gl.uniform1fv(this.#blurHULoc._weights, this.#blurWeights)
 
 			gl.activeTexture(gl.TEXTURE0)
 			gl.bindTexture(gl.TEXTURE_2D, fbos.scene._color)
@@ -839,14 +896,11 @@ export class PaperRenderer {
 			gl.clear(gl.COLOR_BUFFER_BIT)
 
 			gl.useProgram(this.#blurVProgram)
-			gl.uniform1i(this.#blurVULoc._blurTex, 0)
-			gl.uniform1i(this.#blurVULoc._sharpTex, 1)
 			gl.uniform2f(this.#blurVULoc._texelSize, texelX, texelY)
 			gl.uniform1f(this.#blurVULoc._focusCenter, TILT_SHIFT_FOCUS_CENTER)
 			gl.uniform1f(this.#blurVULoc._focusWidth, TILT_SHIFT_FOCUS_WIDTH)
 			gl.uniform1f(this.#blurVULoc._blurRadius, blurRadius)
 			gl.uniform1f(this.#blurVULoc._blurFalloff, blurFalloff)
-			gl.uniform1fv(this.#blurVULoc._weights, this.#blurWeights)
 
 			gl.activeTexture(gl.TEXTURE0)
 			gl.bindTexture(gl.TEXTURE_2D, fbos.blur._color)

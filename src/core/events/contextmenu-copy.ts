@@ -36,7 +36,7 @@ export class ContextMenuCopyHandler {
 		this.#ctx = ctx
 	}
 
-	/** Hooks the context menu crop listeners. */
+	/** Hooks the context menu crop listener. */
 	hook(): void {
 		if (this.#hooked) {
 			return
@@ -45,11 +45,6 @@ export class ContextMenuCopyHandler {
 
 		// Runs before the browser builds the native context menu (and before Micrio's handlers)
 		this.#ctx._micrio.addEventListener('pointerdown', this.#pointerDown, eventPassive)
-
-		for (const type of restoreEvents) {
-			document.addEventListener(type, this.restore, eventPassiveCapture)
-		}
-		self.addEventListener('resize', this.restore, eventPassive)
 	}
 
 	/** Unhooks the context menu crop listeners, restoring the canvas if needed. */
@@ -62,7 +57,16 @@ export class ContextMenuCopyHandler {
 		this.restore()
 
 		this.#ctx._micrio.removeEventListener('pointerdown', this.#pointerDown, eventPassive)
+	}
 
+	#attachRestoreListeners(): void {
+		for (const type of restoreEvents) {
+			document.addEventListener(type, this.restore, eventPassiveCapture)
+		}
+		self.addEventListener('resize', this.restore, eventPassive)
+	}
+
+	#detachRestoreListeners(): void {
 		for (const type of restoreEvents) {
 			document.removeEventListener(type, this.restore, eventPassiveCapture)
 		}
@@ -111,6 +115,7 @@ export class ContextMenuCopyHandler {
 
 		this.#image = image
 		this.#view = image.camera.getView()
+		this.#attachRestoreListeners()
 
 		// 1. Resize the canvas to the image area (this also draws, synchronously)
 		canvas._enterCropMode(crop)
@@ -126,6 +131,7 @@ export class ContextMenuCopyHandler {
 		if (!image) {
 			return
 		}
+		this.#detachRestoreListeners()
 		const view = this.#view
 		this.#image = undefined
 		this.#view = undefined

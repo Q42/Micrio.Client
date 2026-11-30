@@ -840,13 +840,15 @@ export class Camera {
 			if (this._zoomOverride) {
 				this._zoomOverride(delta)
 			} else if (this.#canvas) {
-				const v = this.#canvas.view.arr
-				const coo = this.getXY(v[0], v[1])
-				if (x === undefined) {
-					x = coo[0]
-				}
-				if (y === undefined) {
-					y = coo[1]
+				if (x === undefined || y === undefined) {
+					const v = this.#canvas.view.arr
+					const coo = this.getXY(v[0], v[1])
+					if (x === undefined) {
+						x = coo[0]
+					}
+					if (y === undefined) {
+						y = coo[1]
+					}
 				}
 				if (this.#image.album && !this.#image.album.hooked) {
 					ok()

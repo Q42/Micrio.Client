@@ -64,9 +64,15 @@ class MicrioMediaControls extends MicrioElement<MediaControlsProps> {
 	#prevPaused: boolean | undefined
 	#prevSeeking = false
 	#prevMuted = false
+	#prevCaptions: boolean | undefined
+	#prevFsEl: HTMLElement | undefined
 	#prevProgress = -1
 	#prevTime = ''
 	#prevLang: string | undefined
+
+	#toggleCaptions = () => {
+		captionsEnabled.set(!get(captionsEnabled))
+	}
 
 	/** @internal */
 	_onMount() {
@@ -224,18 +230,18 @@ class MicrioMediaControls extends MicrioElement<MediaControlsProps> {
 			})
 		}
 
-		if (this.#subBtnEl !== undefined) {
+		if (this.#subBtnEl !== undefined && (langChanged || $captionsEnabled !== this.#prevCaptions)) {
+			this.#prevCaptions = $captionsEnabled
 			this.#subBtnEl._setProps({
 				type: $captionsEnabled ? 'subtitles' : 'subtitlesOff',
 				active: $captionsEnabled,
 				title: $i18n._subtitlesToggle,
-				onclick: () => {
-					captionsEnabled.set(!get(captionsEnabled))
-				},
+				onclick: this.#toggleCaptions,
 			})
 		}
 
-		if (this.#fsBtnEl !== undefined) {
+		if (this.#fsBtnEl !== undefined && p.fullscreenEl !== this.#prevFsEl) {
+			this.#prevFsEl = p.fullscreenEl
 			this.#fsBtnEl._setProps({ el: p.fullscreenEl })
 		}
 

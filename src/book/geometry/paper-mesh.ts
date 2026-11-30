@@ -190,7 +190,9 @@ export class PaperMesh {
 		}
 	}
 
+	#normals: Float32Array = new Float32Array(VERTEX_COUNT * 3)
+
 	_computeNormals(): Float32Array {
-		return computeVertexNormals(this._positions, this._triangles, VERTEX_COUNT)
+		return computeVertexNormals(this._positions, this._triangles, VERTEX_COUNT, this.#normals)
 	}
 }

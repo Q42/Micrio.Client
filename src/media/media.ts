@@ -117,6 +117,9 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#tourInstance: VideoTourInstance | undefined
 	#frame: HTMLIFrameElement | undefined
 	#hlsSrc: string | undefined
+	#controlsEl: MicrioElement | undefined
+	#inSerialTour: boolean | undefined
+	#lastTimeStr = ''
 	#adapter: MediaPlayerAdapter | undefined
 	#adapterTick: ReturnType<typeof setInterval> | undefined
 	#machine: Machine<MediaState, MediaEvent> | undefined
@@ -168,6 +171,8 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 		this.#mediaEl = undefined
 		this.#frame = undefined
 		this.#hlsSrc = undefined
+		this.#controlsEl = undefined
+		this.#lastTimeStr = ''
 		this.#subEl?.remove()
 		this.#subEl = undefined
 	}
@@ -388,7 +393,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				figure.style.setProperty('--micrio-background', 'transparent')
 			}
 			this.append(figure)
-			createComponent('micrio-media-controls', {
+			this.#controlsEl = createComponent('micrio-media-controls', {
 				setProps: {
 					paused: true,
 					ended: false,
@@ -734,7 +739,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				}
 			}
 
-			createComponent('micrio-media-controls', {
+			this.#controlsEl = createComponent('micrio-media-controls', {
 				setProps: {
 					paused: true,
 					ended: false,
@@ -871,10 +876,17 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#setTimeVar(): void {
 		// A serial tour owns the timeline: its step media is given the cumulative tour
 		// time, and this step-local value would shadow it on the shared control bar.
-		if (this.closest('micrio-serial-tour')) {
+		if (this.#inSerialTour === undefined) {
+			this.#inSerialTour = Boolean(this.closest('micrio-serial-tour'))
+		}
+		if (this.#inSerialTour) {
 			return
 		}
-		this.style.setProperty('--time', `'${parseTime(this.#currentTime)}'`)
+		const formatted = parseTime(this.#currentTime)
+		if (formatted !== this.#lastTimeStr) {
+			this.#lastTimeStr = formatted
+			this.style.setProperty('--time', `'${formatted}'`)
+		}
 	}
 
 	/**
@@ -898,8 +910,8 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#updateControls() {
 		this.#setTimeVar()
 		const state = this.#machine?.$state
-		const controlsEl = this.querySelector('micrio-media-controls')
-		if (state && controlsEl instanceof MicrioElement) {
+		const controlsEl = this.#controlsEl
+		if (state && controlsEl) {
 			const playing = state.phase === 'playing' || state.phase === 'seeking'
 			controlsEl._setProps({
 				currentTime: state.currentTime,

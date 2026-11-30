@@ -126,12 +126,10 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 
 		const { grid } = image
 		if (grid !== undefined) {
-			// The stores emit synchronously, i.e. before #buildDOM creates the overlay,
-			// so the initial state is applied again right after the overlay exists.
-			this._watch(grid._focussed, () => {
+			this._watchLater(grid._focussed, () => {
 				this.#syncGridInactive()
 			})
-			this._watch(grid._markersShown, () => {
+			this._watchLater(grid._markersShown, () => {
 				this.#syncGridInactive()
 			})
 		}
@@ -222,14 +220,13 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		const moveSrc = camOwner !== undefined && camOwner !== image ? camOwner : image
 
 		if (this.#hasHtml || Boolean(embed.video?.pauseWhenSmallerThan) || Boolean(embed.video?.pauseWhenLargerThan)) {
-			// Cache the emitted values and reposition directly. Store updates happen
-			// inside the render frame, so this stays in-phase with the draw and never
-			// needs its own animation frame.
-			this._watch(moveSrc.state.view, (v) => {
+			this.#view = get(moveSrc.state.view)
+			this.#viewport = get(moveSrc._viewport)
+			this._watchLater(moveSrc.state.view, (v) => {
 				this.#view = v
 				this.#applyPosition()
 			})
-			this._watch(moveSrc._viewport, (v) => {
+			this._watchLater(moveSrc._viewport, (v) => {
 				this.#viewport = v
 				this.#applyPosition()
 			})
@@ -596,18 +593,23 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 			return
 		}
 
-		const vp = this.#viewport
-		const view = this.#view
+		const hasPauseRange = Boolean(embed.video?.pauseWhenSmallerThan || embed.video?.pauseWhenLargerThan)
+		let directW: number | undefined
+		if (!this.#isMat || hasPauseRange) {
+			const vp = this.#viewport
+			const view = this.#view
 
-		if (view && vp && vp[2] > 0 && vp[3] > 0 && view[2] > 0 && view[3] > 0) {
-			this.#x = vp[0] + ((this.#cX - view[0]) / view[2]) * vp[2]
-			this.#y = vp[1] + ((this.#cY - view[1]) / view[3]) * vp[3]
-			this.#scaleVal = vp[2] / (view[2] * this.#info.width)
-		} else {
-			const coo = image.camera._getXYDirect(this.#cX, this.#cY)
-			this.#x = coo[0]
-			this.#y = coo[1]
-			this.#scaleVal = coo[2]
+			if (view && vp && vp[2] > 0 && vp[3] > 0 && view[2] > 0 && view[3] > 0) {
+				this.#x = vp[0] + ((this.#cX - view[0]) / view[2]) * vp[2]
+				this.#y = vp[1] + ((this.#cY - view[1]) / view[3]) * vp[3]
+				this.#scaleVal = vp[2] / (view[2] * this.#info.width)
+			} else {
+				const coo = image.camera._getXYDirect(this.#cX, this.#cY)
+				this.#x = coo[0]
+				this.#y = coo[1]
+				this.#scaleVal = coo[2]
+				directW = coo[3]
+			}
 		}
 
 		if (this.#container) {
@@ -662,7 +664,8 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 				// non-negative depth `w` — the same test `<micrio-marker>` uses for its
 				// own `behind` class.
 				if (this.#is360) {
-					c.classList.toggle('behind', image.camera._getXYDirect(this.#cX, this.#cY)[3] >= 0)
+					const w = directW ?? image.camera._getXYDirect(this.#cX, this.#cY)[3]
+					c.classList.toggle('behind', w >= 0)
 				}
 			} else {
 				if (this.#hidden) {

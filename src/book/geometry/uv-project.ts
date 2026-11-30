@@ -43,6 +43,8 @@ interface MeshSample {
 	_vz: number
 }
 
+const IDENTITY_REGION: TexRegion = { uMin: 0, vMin: 0, fU: 1, fV: 1 }
+
 function interpolateMesh(
 	mesh: PaperMesh,
 	u: number,
@@ -60,7 +62,7 @@ function interpolateMesh(
 
 	// The texture only occupies part of the page UV space (region). Map the image
 	// coordinate into that space first; a region of (0, 0, 1, 1) maps identity.
-	const r = region ?? { uMin: 0, vMin: 0, fU: 1, fV: 1 }
+	const r = region ?? IDENTITY_REGION
 	const uMapped = r.uMin + u * r.fU
 	const vMapped = r.vMin + v * r.fV
 
@@ -249,4 +251,115 @@ export function projectWorldToScreen(
 		x: (ndcX * 0.5 + 0.5) * clientWidth,
 		y: (0.5 - ndcY * 0.5) * clientHeight,
 	}
+}
+
+/**
+ * Samples an image's UV quad on a `steps × steps` grid, projects each sample to
+ * screen coordinates, and returns `[minU, minV, spanU, spanV]` of the samples
+ * inside the viewport (or `null` when none are visible). Zero per-sample allocations.
+ */
+export function computeVisibleUvBounds(
+	mesh: PaperMesh,
+	side: 0 | 1,
+	region: TexRegion | null | undefined,
+	viewProj: Mat4,
+	clientWidth: number,
+	clientHeight: number,
+	steps: number,
+): [number, number, number, number] | null {
+	const isCover = mesh instanceof CoverMesh
+	const vertexBase = isCover && side === 1 ? VERTEX_COUNT : 0
+	const mirrorU = !isCover && side === 1
+	const r = region ?? IDENTITY_REGION
+	const pos = mesh._positions
+	const m = viewProj.arr
+	const m0 = m[0]
+	const m1 = m[1]
+	const m3 = m[3]
+	const m4 = m[4]
+	const m5 = m[5]
+	const m7 = m[7]
+	const m8 = m[8]
+	const m9 = m[9]
+	const m11 = m[11]
+	const m12 = m[12]
+	const m13 = m[13]
+	const m15 = m[15]
+	const maxCol = GRID_COLS - 2
+	const maxRow = GRID_ROWS - 2
+	const colsM1 = GRID_COLS - 1
+	const rowsM1 = GRID_ROWS - 1
+
+	let maxU = -Infinity,
+		maxV = -Infinity,
+		minU = Infinity,
+		minV = Infinity
+	let visible = 0
+
+	for (let i = 0; i <= steps; i++) {
+		const u = i / steps
+		const uMapped = r.uMin + u * r.fU
+		const gu = mirrorU ? 1 - uMapped : uMapped
+		const cx = gu * colsM1
+		const col0 = Math.max(0, Math.min(maxCol, Math.floor(cx)))
+		const fx = Math.max(0, Math.min(1, cx - col0))
+
+		for (let j = 0; j <= steps; j++) {
+			const v = j / steps
+			const gv = r.vMin + v * r.fV
+			const cy = gv * rowsM1
+			const row0 = Math.max(0, Math.min(maxRow, Math.floor(cy)))
+			const fy = Math.max(0, Math.min(1, cy - row0))
+
+			const tl = (vertexBase + row0 * GRID_COLS + col0) * 3
+			const tr = tl + 3
+			const bl = tl + GRID_COLS * 3
+			const br = bl + 3
+
+			let wx: number, wy: number, wz: number
+			if (fx + fy <= 1) {
+				const wTL = 1 - fx - fy
+				wx = wTL * pos[tl] + fy * pos[bl] + fx * pos[tr]
+				wy = wTL * pos[tl + 1] + fy * pos[bl + 1] + fx * pos[tr + 1]
+				wz = wTL * pos[tl + 2] + fy * pos[bl + 2] + fx * pos[tr + 2]
+			} else {
+				const wTR = 1 - fy
+				const wBL = 1 - fx
+				const wBR = fx + fy - 1
+				wx = wTR * pos[tr] + wBL * pos[bl] + wBR * pos[br]
+				wy = wTR * pos[tr + 1] + wBL * pos[bl + 1] + wBR * pos[br + 1]
+				wz = wTR * pos[tr + 2] + wBL * pos[bl + 2] + wBR * pos[br + 2]
+			}
+
+			const clipW = m3 * wx + m7 * wy + m11 * wz + m15
+			if (clipW <= 0) {
+				continue
+			}
+			const invW = 1 / clipW
+			const sx = ((m0 * wx + m4 * wy + m8 * wz + m12) * invW * 0.5 + 0.5) * clientWidth
+			if (sx < 0 || sx > clientWidth) {
+				continue
+			}
+			const sy = (0.5 - (m1 * wx + m5 * wy + m9 * wz + m13) * invW * 0.5) * clientHeight
+			if (sy < 0 || sy > clientHeight) {
+				continue
+			}
+
+			if (u < minU) {
+				minU = u
+			}
+			if (v < minV) {
+				minV = v
+			}
+			if (u > maxU) {
+				maxU = u
+			}
+			if (v > maxV) {
+				maxV = v
+			}
+			visible++
+		}
+	}
+
+	return visible > 0 ? [minU, minV, maxU - minU, maxV - minV] : null
 }

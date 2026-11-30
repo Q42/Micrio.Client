@@ -42,6 +42,8 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 	#machine: Machine<SerialState, SerialEvent> | undefined
 	#duration = 0
 	#noTimeScrub = false
+	#barEls: HTMLElement[] = []
+	#chapterEls: { idx: number; el: HTMLElement }[] = []
 
 	/** The committed step, owned by the machine. */
 	get #currentStep(): number {
@@ -212,7 +214,7 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 				const marker = this.#resolveStepMarker(si)
 				const title = this.#getTitle(marker)
 				if (title) {
-					createElement('li', {
+					const li = createElement('li', {
 						dataset: { idx: String(i) },
 						parent: ol,
 						children: [
@@ -226,6 +228,7 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 							}),
 						],
 					})
+					this.#chapterEls.push({ idx: i, el: li })
 				}
 			}
 			if (ol.children.length > 0) {
@@ -525,13 +528,14 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 
 		holder.querySelector('[data-part="bars"]')?.remove()
 
+		this.#barEls = []
 		const barsDiv = createElement('div', { attrs: { 'data-part': 'bars' } })
 		for (const [i, si] of this.#stepInfo.entries()) {
 			const marker = this.#resolveStepMarker(si)
 			const title = this.#getTitle(marker) ?? ''
 			// A real button rather than a focusable `role="progressbar"`: the bar *does* navigate
 			// on click, so it has to be activatable by keyboard and carry a name.
-			createElement('button', {
+			const bar = createElement('button', {
 				attrs: { 'data-part': 'bar', type: 'button', 'aria-label': title },
 				dataset: { idx: String(i) },
 				props: { title },
@@ -543,6 +547,7 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 				},
 				parent: barsDiv,
 			})
+			this.#barEls.push(bar)
 		}
 		holder.prepend(barsDiv)
 	}
@@ -586,8 +591,8 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 		if (!this.#built || this.#machine?.$state.phase === 'opening') {
 			return
 		}
-		const bars = this.#controlsAside()?.querySelectorAll<HTMLElement>('[data-part="bars"] > [data-part="bar"]') ?? []
-		for (const [i, bar] of bars.entries()) {
+		for (let i = 0; i < this.#barEls.length; i++) {
+			const bar = this.#barEls[i]
 			const si = this.#stepInfo[i]
 			const ct = i === this.#currentStep ? (si.currentTime ?? 0) : 0
 			let pct = 0
@@ -600,9 +605,8 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 			bar.classList.toggle('active', i === this.#currentStep)
 		}
 
-		const chapters = this.querySelectorAll<HTMLElement>('ol.chapters li')
-		for (const li of chapters) {
-			li.classList.toggle('active', Number(li.dataset.idx) === this.#currentStep)
+		for (const ch of this.#chapterEls) {
+			ch.el.classList.toggle('active', ch.idx === this.#currentStep)
 		}
 
 		// The tour's cumulative current time, for CSS (`--time: '1:45'`). Written to the
