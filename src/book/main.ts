@@ -1903,7 +1903,8 @@ export class BookViewer {
 			// Live draft / non-archived books (e.g. opened via `openGallery(bundles, config)`)
 			// fall back to a compact IIIF thumbnail for base page textures.
 			const tileId = img.tilesId || img.id
-			const res = await fetch(`${this.#iiifBaseUrl}/${tileId}/full/!256,/0/default.webp`)
+			const base = (img.iiifBase ?? this.#iiifBaseUrl).replace(/\/$/, '')
+			const res = await fetch(`${base}/${tileId}/full/!256,/0/default.webp`)
 			if (!res.ok) {
 				throw new Error(`HTTP ${res.status}`)
 			}

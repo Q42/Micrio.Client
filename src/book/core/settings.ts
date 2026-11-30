@@ -1,3 +1,5 @@
+import { IIIF_BASE } from '$core/globals'
+
 // ── Page geometry ──
 
 /** Thickness of a single paper page in world-space units @internal */
@@ -128,7 +130,7 @@ export const BACK_COLOR: [number, number, number] = [0.91, 0.88, 0.82]
 // ── IIIF hi-res texture streaming ──
 
 /** Base URL for IIIF image server @internal */
-export const IIIF_BASE_URL = 'https://iiif.micr.io'
+export const IIIF_BASE_URL = IIIF_BASE
 
 /** Base debounce before starting a download for the currently viewed spread (ms) @internal */
 export const IIIF_DEBOUNCE_BASE_MS = 500

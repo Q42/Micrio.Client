@@ -35,6 +35,7 @@ interface PageSideState {
 	_fadeType: FadeType
 	_activeSlot: 0 | 1
 	_imageId: string
+	_baseUrl: string
 	_originalWidth: number
 	_retries: number
 }
@@ -65,8 +66,8 @@ export class IIIFTextureManager {
 			const front = images[p * 2]
 			const back = images[p * 2 + 1]
 			this.#states[p] = [
-				this.#newSideState(front?.tilesId || front?.id || '', front?.width ?? 0),
-				this.#newSideState(back?.tilesId || back?.id || '', back?.width ?? 0),
+				this.#newSideState(front?.tilesId || front?.id || '', front?.width ?? 0, front?.iiifBase),
+				this.#newSideState(back?.tilesId || back?.id || '', back?.width ?? 0, back?.iiifBase),
 			]
 		}
 	}
@@ -118,7 +119,7 @@ export class IIIFTextureManager {
 		s._retries = 0
 	}
 
-	#newSideState(imageId: string, originalWidth: number): PageSideState {
+	#newSideState(imageId: string, originalWidth: number, iiifBase?: string): PageSideState {
 		return {
 			_downloadState: 'idle',
 			_currentLevel: 0,
@@ -130,6 +131,7 @@ export class IIIFTextureManager {
 			_fadeType: 'in',
 			_activeSlot: 0,
 			_imageId: imageId,
+			_baseUrl: (iiifBase ?? this.#baseUrl).replace(/\/$/, ''),
 			_originalWidth: originalWidth,
 			_retries: 0,
 		}
@@ -307,7 +309,7 @@ export class IIIFTextureManager {
 	async #fetchTexture(pageIdx: number, side: 0 | 1, slot: 0 | 1, state: PageSideState): Promise<void> {
 		const controller = new AbortController()
 		state._controller = controller
-		const url = `${this.#baseUrl}/${state._imageId}/full/!${state._targetLevel},/0/default.webp`
+		const url = `${state._baseUrl}/${state._imageId}/full/!${state._targetLevel},/0/default.webp`
 
 		try {
 			const response = await fetch(url, { signal: controller.signal })
