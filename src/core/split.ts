@@ -26,6 +26,7 @@ export function parseSplitLink(raw?: string): MicrioSplitLink | undefined {
 }
 
 interface SplitState {
+	micrio: HTMLMicrioElement
 	secondary: MicrioImage
 	unsub: Unsubscriber | null
 	unsubData: Unsubscriber | null
@@ -33,8 +34,8 @@ interface SplitState {
 
 const splits = new Map<MicrioImage, SplitState>()
 
-/** Deferred canvas releases, kept so a teardown can cancel one that has not run yet. @internal */
-const pendingReleases = new Set<ReturnType<typeof globalThis.setTimeout>>()
+/** Deferred canvas releases, keyed by timer handle -> owning element, so teardown only cancels its own. @internal */
+const pendingReleases = new Map<ReturnType<typeof globalThis.setTimeout>, HTMLMicrioElement>()
 
 export function hasSplit(primary: MicrioImage): boolean {
 	return splits.has(primary)
@@ -133,7 +134,7 @@ export async function openSplit(
 		})
 	}
 
-	splits.set(primary, { secondary, unsub, unsubData })
+	splits.set(primary, { micrio, secondary, unsub, unsubData })
 	micrio.events._dispatch('splitscreen-start', secondary)
 }
 
@@ -167,20 +168,24 @@ export function closeSplit(
 				pendingReleases.delete(timer)
 				micrio._engine._removeCanvas(state.secondary)
 			}, 400)
-			pendingReleases.add(timer)
+			pendingReleases.set(timer, micrio)
 		}
 	}
 	micrio.events._dispatch('splitscreen-stop', state.secondary)
 }
 
 export function closeAllSplits(micrio: HTMLMicrioElement, immediate = false): void {
-	for (const p of splits.keys()) {
-		closeSplit(micrio, p, { immediate })
+	for (const [p, state] of splits) {
+		if (state.micrio === micrio) {
+			closeSplit(micrio, p, { immediate })
+		}
 	}
 	if (immediate) {
-		for (const timer of pendingReleases) {
-			globalThis.clearTimeout(timer)
+		for (const [timer, owner] of pendingReleases) {
+			if (owner === micrio) {
+				globalThis.clearTimeout(timer)
+				pendingReleases.delete(timer)
+			}
 		}
-		pendingReleases.clear()
 	}
 }

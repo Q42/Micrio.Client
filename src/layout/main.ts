@@ -206,6 +206,9 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		)
 		this._addCleanup(() => this.#settingsUnsub?.())
 		this._addCleanup(() => {
+			this.#destroyAudio()
+		})
+		this._addCleanup(() => {
 			for (const unsub of this.#dataUnsubs.values()) {
 				unsub()
 			}
@@ -414,9 +417,6 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			if (!this.#audioController) {
 				this.#audioImage = micrio.$current
 				this.#audioController = new MicrioAudioController(micrio, micrio.$current)
-				this._addCleanup(() => {
-					this.#destroyAudio()
-				})
 			}
 		} else {
 			this.#destroyAudio()

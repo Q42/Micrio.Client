@@ -344,28 +344,34 @@ export class OmniUI {
 					}
 				}
 
+				let activeDragCleanup: (() => void) | undefined
 				const onDown = (e: PointerEvent) => {
 					if (e.button !== 0) {
 						return
 					}
 					e.preventDefault()
 					e.stopPropagation()
+					activeDragCleanup?.()
 					handle.classList.add('dragging')
 					micrio.events.enabled.set(false)
+					const rect = micrio.getBoundingClientRect()
 					const onMove = (ev: PointerEvent) => {
-						const rect = micrio.getBoundingClientRect()
 						if (rect.width > 0) {
 							setPos((ev.clientX - rect.left) / rect.width)
 						}
 					}
 					const onUp = () => {
+						activeDragCleanup = undefined
 						handle.classList.remove('dragging')
 						micrio.events.enabled.set(true)
 						globalThis.removeEventListener('pointermove', onMove)
 						globalThis.removeEventListener('pointerup', onUp)
+						globalThis.removeEventListener('pointercancel', onUp)
 					}
+					activeDragCleanup = onUp
 					globalThis.addEventListener('pointermove', onMove)
 					globalThis.addEventListener('pointerup', onUp)
+					globalThis.addEventListener('pointercancel', onUp)
 				}
 				const onKey = (e: KeyboardEvent) => {
 					const cur = get(image.state.layerCompare)
@@ -388,6 +394,7 @@ export class OmniUI {
 				})
 				compareEl = wrap
 				compareCleanup = () => {
+					activeDragCleanup?.()
 					handle.removeEventListener('pointerdown', onDown)
 					handle.removeEventListener('keydown', onKey)
 					unsubLang()
@@ -624,8 +631,16 @@ export class OmniUI {
 
 	#cleanSwiper() {
 		this.#micrio.canvas.element.removeEventListener('pointerdown', this.#dStart)
+		if (this.#firstTouchId !== undefined) {
+			try {
+				this.#micrio.releasePointerCapture(this.#firstTouchId)
+			} catch {}
+			this.#firstTouchId = undefined
+		}
 		this.#pointers.clear()
 		this.#removeSwipeListeners()
+		delete this.#micrio.dataset.panning
+		delete this.#micrio.dataset.hooked
 		this.#micrio._engine._noPinchPan = false
 		this.#micrio._engine._isSwipe = false
 	}
@@ -633,6 +648,7 @@ export class OmniUI {
 	#removeSwipeListeners() {
 		this.#micrio.removeEventListener('pointermove', this.#dMove)
 		this.#micrio.removeEventListener('pointerup', this.#dStop)
+		this.#micrio.removeEventListener('pointercancel', this.#dStop)
 	}
 
 	#isDragging = (): boolean =>
@@ -663,7 +679,10 @@ export class OmniUI {
 			this.#firstTouchId = e.pointerId
 			this.#micrio.addEventListener('pointermove', this.#dMove)
 			this.#micrio.addEventListener('pointerup', this.#dStop)
-			this.#micrio.setPointerCapture(e.pointerId)
+			this.#micrio.addEventListener('pointercancel', this.#dStop)
+			try {
+				this.#micrio.setPointerCapture(e.pointerId)
+			} catch {}
 		}
 	}
 
@@ -741,7 +760,9 @@ export class OmniUI {
 	#dStop = (e: PointerEvent): void => {
 		this.#pointers.delete(e.pointerId)
 		if (e.pointerId === this.#firstTouchId) {
-			this.#micrio.releasePointerCapture(this.#firstTouchId)
+			try {
+				this.#micrio.releasePointerCapture(this.#firstTouchId)
+			} catch {}
 			this.#firstTouchId = undefined
 			// The remaining pointers no longer have the origin this gesture measures from.
 			// End it rather than leave listeners attached to moves that are all dropped.

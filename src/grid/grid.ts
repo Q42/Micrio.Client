@@ -293,6 +293,7 @@ export class Grid extends MicrioElement<GridProps> {
 	_onDestroy() {
 		// Bump the set id so an in-flight `in-from-id` readiness gate stops polling
 		// and never starts its deferred camera animations on the torn-down grid.
+		this.#inited = false
 		this.#setId++
 		this.#effectRunId++
 		this.#markerWithCloseEffect = undefined

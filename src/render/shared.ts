@@ -333,21 +333,25 @@ export class Viewport {
 	 * @returns True if any property changed, false otherwise.
 	 */
 	set(w: number, h: number, l: number, t: number, r: number, s: number, p: boolean): boolean {
+		const sw = w * r
+		const sh = h * r
+		const sl = l * r
+		const st = t * r
 		if (
-			this.width === w * r &&
-			this.height === h * r &&
-			this.left === l &&
-			this.top === t &&
+			this.width === sw &&
+			this.height === sh &&
+			this.left === sl &&
+			this.top === st &&
 			this.ratio === r &&
 			this.scale === s &&
 			this._isPortrait === p
 		) {
 			return false
 		}
-		this.width = w * r
-		this.height = h * r
-		this.left = l * r
-		this.top = t * r
+		this.width = sw
+		this.height = sh
+		this.left = sl
+		this.top = st
 		this.ratio = r
 		this.scale = s
 		this._isPortrait = p

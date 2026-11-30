@@ -9,8 +9,7 @@ import { Frame } from '$core/frame'
 import { createMachine, type Machine } from '$core/machine'
 import { gotoInitial, reduceGoto, type GotoEvent, type GotoState } from './goto-state'
 import { PageFlipAnimator } from './animation/page-flip'
-import type { SolverSettings } from './physics/solver-sync'
-import { isSolverReady, initSolver, dispatchSolve } from './physics/solver-sync'
+import { BookSolver, type SolverSettings } from './physics/solver-sync'
 import {
 	PAGE_THICKNESS,
 	PAGE_WIDTH,
@@ -157,6 +156,8 @@ export class BookViewer {
 	#camera!: OrbitCamera
 	#flipAnimator!: PageFlipAnimator
 	#iiifManager: IIIFTextureManager | null = null
+	#solver = new BookSolver()
+	#initFrameTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 
 	#canvas: HTMLCanvasElement
 	#onPageChange?: (pageIdx: number) => void
@@ -864,6 +865,10 @@ export class BookViewer {
 	 */
 	_stop(): void {
 		this.#stopped = true
+		if (this.#initFrameTimer !== undefined) {
+			clearTimeout(this.#initFrameTimer)
+			this.#initFrameTimer = undefined
+		}
 		Frame.cancel(this.#frame)
 		// A `goto()` cascade has to stop with the viewer: every pending step calls
 		// `_nextPage`/`_prevPage`, whose `#onPageChange` drives the gallery and therefore the
@@ -875,6 +880,11 @@ export class BookViewer {
 		this.#gotoMachine.send({ type: 'cancel' })
 		// Resolve whoever is waiting on that cascade instead of leaving them on the 3 s fallback.
 		this.#flushGotoWaiters()
+		this.#iiifManager?._destroy()
+		this.#iiifManager = null
+		if (this.#renderer !== undefined) {
+			this.#renderer._destroy()
+		}
 		// A viewer that never got past WebGL setup has no listeners or handlers to detach.
 		if (!this.#listenersReady) {
 			return
@@ -957,9 +967,12 @@ export class BookViewer {
 			this.#gotoInstant(pageIdx)
 		}
 
-		await initSolver(this.#meshes, this.#pageCount)
+		this.#solver._init(this.#meshes)
 
 		await this.#loadPageTextures(images)
+		if (this.#stopped) {
+			return
+		}
 
 		this.#iiifManager = new IIIFTextureManager(this.#renderer, options._iiifBaseUrl)
 		this.#iiifManager._onRequestFrame = () => {
@@ -969,7 +982,8 @@ export class BookViewer {
 
 		this.#onPageChange?.(this.#currentPage)
 
-		setTimeout(() => {
+		this.#initFrameTimer = globalThis.setTimeout(() => {
+			this.#initFrameTimer = undefined
 			this.#requestFrame()
 		}, 500)
 	}
@@ -1650,7 +1664,7 @@ export class BookViewer {
 		return shouldContinue
 	}
 	#syncSolverResults(): void {
-		if (!isSolverReady()) {
+		if (!this.#solver._ready) {
 			// Nothing can simulate these pages (a cover-only book has no paper mesh). Keep
 			// them while a drag/flip still needs buffers, then release the frame loop.
 			if (
@@ -1777,7 +1791,7 @@ export class BookViewer {
 	}
 
 	#dispatchPhysics(dt: number, progress: Float32Array): void {
-		if (!isSolverReady()) {
+		if (!this.#solver._ready) {
 			return
 		}
 
@@ -1806,7 +1820,7 @@ export class BookViewer {
 		// During a goto, pages that are still turning stay lively. A page that has already
 		// landed settles on the normal damping instead of bouncing for the rest of the riffle.
 		if (!gotoActive || turningPages.length === 0) {
-			dispatchSolve(
+			this.#solver._dispatchSolve(
 				subDt,
 				activeIndices,
 				substeps,
@@ -1821,7 +1835,7 @@ export class BookViewer {
 			return
 		}
 
-		dispatchSolve(
+		this.#solver._dispatchSolve(
 			subDt,
 			turningPages,
 			substeps,
@@ -1834,7 +1848,7 @@ export class BookViewer {
 			activeIndices.length,
 		)
 		if (settledPages.length > 0) {
-			dispatchSolve(
+			this.#solver._dispatchSolve(
 				subDt,
 				settledPages,
 				substeps,

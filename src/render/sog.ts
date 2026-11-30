@@ -423,6 +423,7 @@ export class SogRenderer {
 				clear.a = 0
 			}
 			if (viewer.canvas !== canvas) {
+				canvas.remove()
 				this.#overlay = viewer.canvas
 				viewer.canvas.className = 'micrio micrio-sog'
 				if (!viewer.canvas.parentNode) {
@@ -444,14 +445,7 @@ export class SogRenderer {
 		} else if (viewer.canvas !== canvas) {
 			// The viewer replaces the canvas when WebGPU claims it and then falls back
 			// to WebGL2. The page and Micrio's input hooks have to follow that.
-			const { events } = this.#micrio
-			const wasEnabled = events.$enabled
-			events.unhook()
-			this.#micrio.canvas._adoptElement(viewer.canvas)
-			events._el = viewer.canvas
-			if (wasEnabled) {
-				events.hook()
-			}
+			this.#swapPhotoCanvas(viewer.canvas)
 		}
 
 		this.#viewer = viewer
@@ -970,14 +964,21 @@ export class SogRenderer {
 		// hybrid open can cleanly create Micrio's WebGL2 context.
 		if (this.#claimedPhotoCanvas && hadViewer && !this.#micrio._webgl?.gl) {
 			const fresh = createElement('canvas', { className: 'micrio' })
-			const { events } = this.#micrio
-			const wasEnabled = events.$enabled
-			events.unhook()
-			this.#micrio.canvas._adoptElement(fresh)
-			events._el = fresh
-			if (wasEnabled) {
-				events.hook()
+			const prev = this.#micrio.canvas.element
+			if (prev.parentNode) {
+				prev.replaceWith(fresh)
 			}
+			this.#swapPhotoCanvas(fresh)
+		}
+		if (this.#scratch) {
+			this.#scratch.width = 0
+			this.#scratch.height = 0
+			this.#scratch = undefined
+		}
+		if (this.#probe) {
+			this.#probe.width = 0
+			this.#probe.height = 0
+			this.#probe = undefined
 		}
 		this.#claimedPhotoCanvas = false
 		this.#setPhotoHidden(false)
@@ -992,5 +993,17 @@ export class SogRenderer {
 		this.#gesturePointers.clear()
 		this.#settling = false
 		this.#captureRetries = 0
+	}
+
+	/** Swaps the photo canvas element while keeping resize/input hooks attached. */
+	#swapPhotoCanvas(next: HTMLCanvasElement): void {
+		const { events } = this.#micrio
+		const wasEnabled = events.$enabled
+		events.unhook()
+		this.#micrio.canvas._adoptElement(next)
+		events._el = next
+		if (wasEnabled) {
+			events.hook()
+		}
 	}
 }

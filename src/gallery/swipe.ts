@@ -184,8 +184,13 @@ export class SwipeGallery {
 		})
 	}
 
+	#slideTick: (() => void) | undefined
+
 	/** Resolves once none of the page canvases are mid area-transition (the strip slide finished). @internal */
 	#awaitSlide = (resolve: () => void): void => {
+		if (this.#slideTick) {
+			Frame.cancel(this.#slideTick)
+		}
 		// A superseded slide can leave an area animation that never settles; without a ceiling
 		// this waiter would keep a frame callback queued (and `_keepRendering` on) forever.
 		const deadLine = performance.now() + 5000
@@ -197,8 +202,10 @@ export class SwipeGallery {
 					return
 				}
 			}
+			this.#slideTick = undefined
 			resolve()
 		}
+		this.#slideTick = tick
 		Frame.request(tick)
 	}
 
@@ -268,7 +275,9 @@ export class SwipeGallery {
 			this.#stripDragActive = true
 			this.#micrio.dataset.panning = ''
 			this.#micrio._keepRendering = true
-			this.#micrio.canvas.element.setPointerCapture(e.pointerId)
+			try {
+				this.#micrio.canvas.element.setPointerCapture(e.pointerId)
+			} catch {}
 		}
 		const dt = Math.max(1, e.timeStamp - this.#stripDragLastT)
 		this.#stripDragVelocity = (e.clientX - this.#stripDragLastX) / dt
@@ -353,6 +362,10 @@ export class SwipeGallery {
 
 	/** Clean up swipe state, remove listeners, and reset the micrio element. */
 	destroy(): void {
+		if (this.#slideTick) {
+			Frame.cancel(this.#slideTick)
+			this.#slideTick = undefined
+		}
 		this.#resetDrag()
 	}
 }

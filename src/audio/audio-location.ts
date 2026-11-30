@@ -11,6 +11,9 @@ function isAudioBufferCache(value: unknown): value is Record<string, AudioBuffer
 	return typeof value === 'object' && value !== null
 }
 
+/** In-flight audio fetches/decodes keyed by source URL so concurrent markers share one request. */
+const inFlightBuffers = new Map<string, Promise<AudioBuffer>>()
+
 /** Decoded-audio cache shared across player instances, keyed by source URL. */
 function audioBufferCache(): Record<string, AudioBuffer> {
 	const existing: unknown = '__micrioAudioBuffers' in globals ? globals.__micrioAudioBuffers : undefined
@@ -114,9 +117,17 @@ export class MicrioAudioLocation {
 			}
 			const buffers = audioBufferCache()
 			if (buffers[item.src] === undefined) {
-				buffers[item.src] = await fetch(item.src)
-					.then((res) => res.arrayBuffer())
-					.then((b) => ctx.decodeAudioData(b))
+				let pending = inFlightBuffers.get(item.src)
+				if (!pending) {
+					pending = fetch(item.src)
+						.then((res) => res.arrayBuffer())
+						.then((b) => ctx.decodeAudioData(b))
+						.finally(() => {
+							inFlightBuffers.delete(item.src)
+						})
+					inFlightBuffers.set(item.src, pending)
+				}
+				buffers[item.src] = await pending
 			}
 			// The fetch/decode can straddle the marker's teardown; playing then would create a
 			// source (and a repeat chain) on a panner that `#end()` already disconnected.

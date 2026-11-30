@@ -132,6 +132,9 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 	/** @internal */
 	_setProps(props: Partial<ControlsProps>) {
 		Object.assign(this.#props, props)
+		if (this.isConnected) {
+			this.#sync()
+		}
 	}
 
 	// ── Build structural DOM once ──
@@ -182,7 +185,7 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 		const zoomVisible = $zoom && !onlyFullscreen && !gridPanZoomCells
 		const showGroup = showMute || zoomVisible || this.#showFullscreen
 
-		if (($popup && isMobile) || !hasControls) {
+		if (($popup && isMobile && !onlyFullscreen) || !hasControls) {
 			this.#aside1.replaceChildren()
 			return
 		}

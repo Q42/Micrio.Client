@@ -134,6 +134,13 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 		return this.#machine?.$state.duration ?? 0
 	}
 
+	/** Per-render cleanup callbacks flushed by `#resetPlayer()` so re-renders never leak listeners or intervals. */
+	#playerCleanups: (() => void)[] = []
+
+	#addPlayerCleanup(fn: () => void): void {
+		this.#playerCleanups.push(fn)
+	}
+
 	/**
 	 * Tears down every player binding from a previous render.
 	 *
@@ -142,6 +149,10 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	 * previous source. Called before a re-render and from teardown.
 	 */
 	#resetPlayer(): void {
+		for (const fn of this.#playerCleanups) {
+			fn()
+		}
+		this.#playerCleanups.length = 0
 		this.#machine?.dispose()
 		this.#machine = undefined
 		this.#tourInstance?.destroy()
@@ -265,10 +276,11 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#createCloudflareVideo(src: string, p: MediaProps, figure: HTMLElement) {
 		const cfId = src.slice(8)
 		const hlsSrc = cloudflareStreamUrl(cfId)
+		const useMse = mediaSourceSupported()
 		const video = createElement('video', {
 			attrs: { title: p.title ?? '' },
 			props: {
-				src: hlsSrc,
+				...(useMse ? {} : { src: hlsSrc }),
 				width: p.width ?? 400,
 				height: p.height ?? 240,
 				controls: false,
@@ -328,10 +340,6 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			const audio = createAudioElement()
 			this.#mediaEl = audio
 			this.#wireEvents(audio)
-			this._addCleanup(() => {
-				audio.remove()
-				this.#mediaEl = undefined
-			})
 		}
 		const audio = this.#mediaEl
 		audio.src = src
@@ -439,13 +447,11 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				}
 			},
 		})
-		this._watch(this.#machine, () => {
-			this.#applyMediaState()
-		})
-		this._addCleanup(() => {
-			this.#machine?.dispose()
-			this.#machine = undefined
-		})
+		this.#addPlayerCleanup(
+			this.#machine.subscribe(() => {
+				this.#applyMediaState()
+			}),
+		)
 		this.replaceChildren()
 
 		const figure = createElement('figure', {
@@ -578,17 +584,11 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			}
 		}
 
-		// Initialize HLS adapter for Cloudflare video
+		// Initialize HLS adapter for Cloudflare video (native error/ended listeners are already wired on `#mediaEl`)
 		if (isCloudflare && this.#hlsSrc && this.#mediaEl instanceof HTMLVideoElement && mediaSourceSupported()) {
 			const adapter = new HLSPlayerAdapter(this.#mediaEl, this.#hlsSrc, {
 				onReady: () => {
 					this.#updateControls()
-				},
-				onError: (error) => {
-					this.#fail('the stream could not be loaded', error)
-				},
-				onEnded: () => {
-					this.#machine?.send({ type: 'ended' })
 				},
 			})
 			this.#adapter = adapter
@@ -602,14 +602,13 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			this.#tourInstance = new VideoTourInstance(p.image, p.tour)
 
 			if (this.#mediaEl) {
-				// Captured, not read back from `#mediaEl` at teardown time: `#createAudioElement`'s
-				// own cleanup clears that field, which left this listener attached.
+				// Captured, not read back from `#mediaEl` at teardown time.
 				const el = this.#mediaEl
 				const onPlay = () => {
 					this.#tourInstance?.play()
 				}
 				el.addEventListener('play', onPlay)
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					el.removeEventListener('play', onPlay)
 				})
 			}
@@ -629,7 +628,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 						this.#machine?.send({ type: 'ended' })
 					}
 				}, 250)
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					clearInterval(ival)
 				})
 				if (p.autoplay) {
@@ -640,7 +639,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				const el = this.#mediaEl
 				const onEnded = () => this.#tourInstance?.pause()
 				el?.addEventListener('ended', onEnded)
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					el?.removeEventListener('ended', onEnded)
 				})
 				if (el && !el.paused) {
@@ -798,7 +797,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				el.addEventListener('seeking', onUpdate)
 				el.addEventListener('seeked', onUpdate)
 
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					el.removeEventListener('timeupdate', onTimeUpdate)
 					el.removeEventListener('loadedmetadata', onUpdate)
 					el.removeEventListener('play', onUpdate)
@@ -816,7 +815,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#wireEvents(el: HTMLVideoElement | HTMLAudioElement) {
 		const volumeStore = this._inject('volume')
 		if (isNumberStore(volumeStore)) {
-			this._addCleanup(
+			this.#addPlayerCleanup(
 				volumeStore.subscribe((v: number) => {
 					el.volume = v
 				}),
@@ -829,7 +828,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			this.#fail(describeMediaError(el.error), el.error)
 		}
 		el.addEventListener('error', onError)
-		this._addCleanup(() => {
+		this.#addPlayerCleanup(() => {
 			el.removeEventListener('error', onError)
 		})
 	}

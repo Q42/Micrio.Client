@@ -311,12 +311,14 @@ export class MicrioAudioController {
 		)
 
 		this.#cleanups.push(
-			micrio.current.subscribe((currentImage) => {
-				if (!currentImage || !_ctx) {
-					return
-				}
-				this.#rebuildAudioLocations(currentImage)
-			}),
+			micrio.current.subscribe(
+				skipFirst((currentImage) => {
+					if (!currentImage || !_ctx) {
+						return
+					}
+					this.#rebuildAudioLocations(currentImage)
+				}),
+			),
 		)
 
 		this.#cleanups.push(

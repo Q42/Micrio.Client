@@ -7,9 +7,9 @@ micrio-markers.inactive > * {
 micrio-markers.hidden {
 	display: none;
 }
-micrio-main.is360 micrio-markers {
+micrio-main.is3d micrio-markers {
 	transition: opacity 0.25s;
 }
-micrio-main.is360 micrio-markers.inactive {
+micrio-main.is3d micrio-markers.inactive {
 	opacity: 0;
 }

@@ -132,8 +132,8 @@ micrio-popover > dialog.article article {
 	background: var(--micrio-background);
 	padding: 20px;
 	box-sizing: border-box;
-	max-height: calc(90cqh - 48px);
 	max-height: calc(90vh - 48px);
+	max-height: calc(90cqh - 48px);
 	overflow-x: hidden;
 	overflow-y: auto;
 	border-radius: var(--micrio-border-radius);

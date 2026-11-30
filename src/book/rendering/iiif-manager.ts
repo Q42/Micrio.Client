@@ -10,8 +10,11 @@ import {
 } from '../core/settings'
 import type { Models } from '$types/models'
 
-type DownloadState = 'idle' | 'pending' | 'downloading' | 'fading' | 'done'
+type DownloadState = 'idle' | 'pending' | 'downloading' | 'fading' | 'done' | 'failed'
 type FadeType = 'in' | 'cross'
+
+/** Max consecutive fetch failures before a page side stops retrying until evicted/rebound. */
+const IIIF_MAX_RETRIES = 3
 
 /** The two sides of a page: front (0) and back (1). */
 const SIDES = [0, 1] as const
@@ -33,6 +36,7 @@ interface PageSideState {
 	_activeSlot: 0 | 1
 	_imageId: string
 	_originalWidth: number
+	_retries: number
 }
 
 export class IIIFTextureManager {
@@ -74,19 +78,39 @@ export class IIIFTextureManager {
 		this.#renderer = renderer
 		for (const page of this.#states) {
 			for (const s of page) {
-				if (s._downloadState === 'downloading' && s._controller) {
-					s._controller.abort()
-				}
-				s._downloadState = 'idle'
-				s._currentLevel = 0
-				s._targetLevel = 0
-				s._controller = null
-				s._visibleSince = 0
-				s._fadeProgress = 0
-				s._fadeType = 'in'
-				s._activeSlot = 0
+				this.#resetSideState(s)
 			}
 		}
+	}
+
+	/** Aborts all in-flight downloads and releases references on viewer teardown. @internal */
+	_destroy(): void {
+		for (const page of this.#states) {
+			for (const s of page) {
+				if (s._controller) {
+					s._controller.abort()
+					s._controller = null
+				}
+			}
+		}
+		this.#states.length = 0
+		this.#pageCount = 0
+		this._onRequestFrame = null
+	}
+
+	#resetSideState(s: PageSideState): void {
+		if (s._downloadState === 'downloading' && s._controller) {
+			s._controller.abort()
+		}
+		s._downloadState = 'idle'
+		s._currentLevel = 0
+		s._targetLevel = 0
+		s._controller = null
+		s._visibleSince = 0
+		s._fadeProgress = 0
+		s._fadeType = 'in'
+		s._activeSlot = 0
+		s._retries = 0
 	}
 
 	#newSideState(imageId: string, originalWidth: number): PageSideState {
@@ -102,6 +126,7 @@ export class IIIFTextureManager {
 			_activeSlot: 0,
 			_imageId: imageId,
 			_originalWidth: originalWidth,
+			_retries: 0,
 		}
 	}
 
@@ -306,12 +331,14 @@ export class IIIFTextureManager {
 			state._fadeProgress = 0
 			state._fadeType = state._activeSlot === slot ? 'in' : 'cross'
 			state._controller = null
+			state._retries = 0
 			this._onRequestFrame?.()
 		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === 'AbortError') {
-				// Intentionally cancelled — expected
+			const aborted = err instanceof DOMException && err.name === 'AbortError'
+			if (!aborted) {
+				state._retries++
 			}
-			state._downloadState = 'idle'
+			state._downloadState = !aborted && state._retries >= IIIF_MAX_RETRIES ? 'failed' : 'idle'
 			state._visibleSince = 0
 			state._controller = null
 		}
@@ -353,20 +380,9 @@ export class IIIFTextureManager {
 					continue
 				}
 
-				if (s._downloadState === 'downloading' && s._controller) {
-					s._controller.abort()
-					s._controller = null
-				}
-
 				this.#renderer._evictPageHiRes(p, side, 0)
 				this.#renderer._evictPageHiRes(p, side, 1)
-				s._currentLevel = 0
-				s._targetLevel = 0
-				s._downloadState = 'idle'
-				s._visibleSince = 0
-				s._fadeProgress = 0
-				s._fadeType = 'in'
-				s._activeSlot = 0
+				this.#resetSideState(s)
 			}
 		}
 	}

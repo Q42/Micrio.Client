@@ -721,13 +721,13 @@ export class Camera {
 				this.#canvas._ani._setStartView(pCV.centerX, pCV.centerY, pCV.width, pCV.height)
 			}
 			const { omni } = this.#image.$settings
-			let { omniRotation } = opts
+			let { omniRotation, omniIndex } = opts
 			if (omni?.frames) {
 				const numLayers = omni.layers?.length ?? 1
 				const npl = omni.frames / numLayers
 				if (omniRotation === undefined) {
-					if (opts.omniIndex !== undefined) {
-						omniRotation = (opts.omniIndex / npl) * 360
+					if (omniIndex !== undefined) {
+						omniRotation = (omniIndex / npl) * 360
 					} else {
 						// A viewport captured on an omni object carries the object rotation
 						// after its rect; the fifth slot is the older fallback.
@@ -742,11 +742,11 @@ export class Camera {
 						}
 					}
 				}
-				if (opts.omniIndex === undefined && omniRotation !== undefined) {
-					opts.omniIndex = Math.round((mod(omniRotation, 360) / 360) * npl)
+				if (omniIndex === undefined && omniRotation !== undefined) {
+					omniIndex = Math.round((mod(omniRotation, 360) / 360) * npl)
 				}
-				if (opts.omniIndex !== undefined) {
-					opts.omniIndex = mod(opts.omniIndex, npl)
+				if (omniIndex !== undefined) {
+					omniIndex = mod(omniIndex, npl)
 				}
 			}
 			const duration = this.#canvas.camera._flyTo(
@@ -760,7 +760,7 @@ export class Camera {
 				Boolean(opts.isJump),
 				Boolean(opts.limit),
 				Boolean(opts.limitZoom),
-				opts.omniIndex ?? -1,
+				omniIndex ?? -1,
 				getEasing(opts.timingFunction),
 				omniRotation,
 			)
@@ -807,7 +807,7 @@ export class Camera {
 				return
 			}
 			const fn = getEasing(opts.timingFunction)
-			opts.duration = this.#canvas.camera.setCoo(
+			const duration = this.#canvas.camera.setCoo(
 				coords[0],
 				coords[1],
 				coords[2] ?? this.getScale(),
@@ -817,7 +817,7 @@ export class Camera {
 				fn,
 			)
 			this.#image.engine.render()
-			if (opts.duration === 0) {
+			if (duration === 0) {
 				ok()
 			} else {
 				this.#setAniPromises(ok, abort)

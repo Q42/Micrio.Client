@@ -162,6 +162,7 @@ export class PaperRenderer {
 	}
 
 	#quadVAO!: WebGLVertexArrayObject
+	#quadVBO: WebGLBuffer | null = null
 	#sceneFbo: FboAttachments | null = null
 	#blurFbo: FboAttachments | null = null
 	#flipProgress: Float32Array = new Float32Array(0)
@@ -440,6 +441,7 @@ export class PaperRenderer {
 
 		const verts = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])
 		const vbo = gl.createBuffer()
+		this.#quadVBO = vbo
 		gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
 		gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW)
 		gl.enableVertexAttribArray(0)
@@ -858,5 +860,45 @@ export class PaperRenderer {
 		}
 
 		gl.bindVertexArray(null)
+	}
+
+	/** Releases all WebGL programs, buffers, VAOs, FBOs, and textures owned by this renderer. @internal */
+	_destroy(): void {
+		const gl = this.#gl
+		this.#deleteFbos()
+		for (const md of this.#meshDatas) {
+			gl.deleteBuffer(md._positionVBO)
+			gl.deleteBuffer(md._normalVBO)
+			gl.deleteBuffer(md._texCoordVBO)
+			gl.deleteBuffer(md._indexEBO)
+			gl.deleteVertexArray(md._vao)
+		}
+		this.#meshDatas.length = 0
+
+		for (const list of [
+			this.#frontTextures,
+			this.#backTextures,
+			this.#frontHiResATextures,
+			this.#frontHiResBTextures,
+			this.#backHiResATextures,
+			this.#backHiResBTextures,
+		]) {
+			for (const tex of list) {
+				if (tex && tex !== this.#whiteTexture) {
+					gl.deleteTexture(tex)
+				}
+			}
+			list.length = 0
+		}
+
+		gl.deleteTexture(this.#whiteTexture)
+		if (this.#quadVBO) {
+			gl.deleteBuffer(this.#quadVBO)
+			this.#quadVBO = null
+		}
+		gl.deleteVertexArray(this.#quadVAO)
+		gl.deleteProgram(this.#paperProgram)
+		gl.deleteProgram(this.#blurHProgram)
+		gl.deleteProgram(this.#blurVProgram)
 	}
 }
