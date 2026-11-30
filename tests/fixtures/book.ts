@@ -52,7 +52,7 @@ export async function thumbBytes(): Promise<Uint8Array> {
 
 /**
  * A unique 7-character v5 id that `decodeV5Id` treats as a plain WebP raster
- * image. The leading `AN` is what carries those flags (see `gridImageId`); the
+ * image. The leading `Ae` is what carries those flags (see `gridImageId`); the
  * trailing three characters are a per-call base-36 counter so ids never collide.
  */
 let fixtureTag = Math.floor(Math.random() * 36 ** 3)
@@ -62,7 +62,7 @@ const nextTag = (): string => {
 	return tag.toString(36).padStart(3, '0')
 }
 
-export const bookImageId = (n: number, tag: string) => `AN${n.toString().padStart(2, '0')}${tag}`
+export const bookImageId = (n: number, tag: string) => `Ae${n.toString().padStart(2, '0')}${tag}`
 
 export interface BookOptions {
 	/** How many images the album has (a book of `ceil(count / 2)` pages). */

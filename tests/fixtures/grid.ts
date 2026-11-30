@@ -116,11 +116,12 @@ export function restoreArchiveXhr(): void {
 /**
  * Image ids that survive `decodeV5Id` with predictable flags.
  *
- * Ids of 6-7 characters are treated as v5, and `decodeV5Id` overwrites `is360`, `isWebP`
- * and `isPng` from a character inside the id: index `1 + (getIdVal(id[0]) % 6)`, which is
- * index 1 for a leading `A`. `N` there decodes to a value with WebP on, 360 off and no
- * deep-zoom flag, so these are plain non-360 raster images — what a grid fixture wants. The
- * leading `AN` is what matters; the trailing characters only have to be distinct.
+ * Ids of 6-7 characters are treated as v5, and `decodeV5Id` overwrites `is360`, `isWebP`,
+ * `isPng`, and `isBundle` from a character inside the id: index `1 + (getIdVal(id[0]) % 6)`,
+ * which is index 1 for a leading `A`. `e` there decodes to 4 (`0b000100`): WebP on, 360 off,
+ * no deep-zoom flag and no single-file bundle flag, so these are plain non-360 raster images
+ * — what a grid fixture wants. The leading `Ae` is what matters; the trailing characters
+ * only have to be distinct.
  *
  * A 7-character id leaves room for an image index plus a 3-character fixture tag, so every
  * fixture *must* pass a distinct `tag`. `DataLoader` caches bundles by image id and the shared
@@ -128,7 +129,7 @@ export function restoreArchiveXhr(): void {
  * test's album — and, worse, silently resolves its `info.albumId` while the current fixture
  * looks up its own album from the cache.
  */
-export const gridImageId = (n: number, tag: string) => `AN${n.toString().padStart(2, '0')}${tag}`
+export const gridImageId = (n: number, tag: string) => `Ae${n.toString().padStart(2, '0')}${tag}`
 
 /**
  * A unique 3-character fixture tag: a base-36 counter, so ids can never collide across calls

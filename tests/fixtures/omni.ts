@@ -23,7 +23,7 @@ import { mountViewer, waitFor, type Viewer } from '../helpers/viewer'
  *
  * Image ids must be unique per fixture (`DataLoader`'s bundle cache and
  * `archive`'s loaded-body map are module-level and keyed by id). The per-call
- * base-36 tag does that, and the leading `AN` makes `decodeV5Id` read the id as
+ * base-36 tag does that, and the leading `Ae` makes `decodeV5Id` read the id as
  * a plain, non-360 WebP raster.
  */
 
