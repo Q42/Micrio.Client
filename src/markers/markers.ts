@@ -365,8 +365,10 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				grid && $focussed !== image && $gridMarkersShown && $gridMarkersShown.indexOf(image) < 0,
 			)
 			const $switching = get(switching)
-			const current = micrio.$current?.id === image.id
-			const switchingOut = $switching || (!grid && micrio.$current !== undefined && !current)
+			const isCurrentCanvas = micrio.$current?.id === image.id
+			const inActiveGallery = Boolean(micrio.gallery && micrio.gallery._images.includes(image))
+			const switchingOut =
+				$switching || (!grid && micrio.$current !== undefined && !isCurrentCanvas && !inActiveGallery)
 			const ms = image.$settings._markers ?? {}
 			const showTitles = Boolean(ms.showTitles)
 			const $_lang = get(micrio._lang)
@@ -392,7 +394,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			// not enough: the outgoing image's layer stays mounted until its own `_visible`
 			// entry goes, which the layout sync then acts on a frame later — and the
 			// `switching` watcher below would repaint its waypoints in that frame.
-			if (!$switching && current && micrio.spaceData) {
+			if (!$switching && isCurrentCanvas && micrio.spaceData) {
 				const links = micrio.spaceData.links.filter((l) => l[0] === image.id || l[1] === image.id)
 				const linkIds = new Set(links.map((l) => (l[0] === image.id ? l[1] : l[0])))
 				for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-waypoint')) {

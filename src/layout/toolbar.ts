@@ -100,7 +100,19 @@ class MicrioToolbar extends MicrioElement {
 		const { _lang, state: micrioState } = micrio
 		const $_lang = get(_lang)
 		const hasTourLang = (t: Models.ImageData.Tour): boolean => Boolean(t.i18n?.[$_lang])
-		const markerTours = (micrio.bundleTours ?? []).concat(this.#data?.markerTours ?? []).filter(hasTourLang)
+		const seenTourIds = new Set<string>()
+		const markerTours = (micrio.bundleTours ?? []).concat(this.#data?.markerTours ?? []).filter((t) => {
+			if (!hasTourLang(t)) {
+				return false
+			}
+			if (t.id) {
+				if (seenTourIds.has(t.id)) {
+					return false
+				}
+				seenTourIds.add(t.id)
+			}
+			return true
+		})
 		const $tour = get(micrioState.tour)
 		const $marker = get(micrioState.marker)
 		const $popover = get(micrioState.popover)
@@ -201,6 +213,7 @@ class MicrioToolbar extends MicrioElement {
 		if (hasMarkerTours) {
 			addTourMenu('marker-tours', hasBothTourTypes ? $i18n._markerTours : $i18n._tours, markerTours, (t) => {
 				t.initialStep = 0
+				t.currentStep = 0
 				micrioState.tour.set(t)
 			})
 		}

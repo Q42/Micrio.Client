@@ -1131,6 +1131,7 @@ export class HTMLMicrioElement extends MicrioElement {
 		}
 		this._canvases.length = 0
 		this.gallery = undefined
+		this.bundleTours = undefined
 		this._engine._book3d = false
 		this.current.set(undefined)
 	}
@@ -1158,6 +1159,61 @@ export class HTMLMicrioElement extends MicrioElement {
 		if (gallery === null) {
 			return undefined
 		}
+		// Collect & enrich marker tours authored on any item in the gallery so `<micrio-toolbar>`
+		// can list and play them in album views (where `$current` is the synthetic parent canvas).
+		const itemsById = new Map<string, Models.ImageBundle.BundleImage>()
+		for (const item of items) {
+			itemsById.set(item.id || item.info.id, item)
+		}
+		const collectedTours: Models.ImageData.MarkerTour[] = []
+		for (const item of items) {
+			const ownerId = item.id || item.info.id
+			for (const rawTour of item.data?.markerTours ?? []) {
+				if (!rawTour.steps?.length) {
+					continue
+				}
+				if (rawTour.stepInfo?.length) {
+					collectedTours.push(rawTour)
+					continue
+				}
+				let chapter = -1
+				const stepInfo: Models.ImageData.MarkerTourStepInfo[] = []
+				const normalizedSteps: string[] = []
+				for (const s of rawTour.steps) {
+					const [markerId, rawImgId] = s.split(',')
+					const micrioId = rawImgId || ownerId
+					const marker = itemsById.get(micrioId)?.data?.markers?.find((m) => m.id === markerId)
+					if (!marker) {
+						continue
+					}
+					const anyLang = marker.i18n ? Object.values(marker.i18n)[0] : undefined
+					if (anyLang?.title) {
+						chapter = stepInfo.length
+					}
+					const vtLang = marker.videoTour?.i18n ? Object.values(marker.videoTour.i18n)[0] : undefined
+					const duration = vtLang?.duration ?? anyLang?.audio?.duration ?? 0
+					normalizedSteps.push(`${markerId},${micrioId}`)
+					stepInfo.push({
+						markerId,
+						micrioId,
+						duration,
+						startView: marker.view,
+						gridView: Boolean(marker.data?._meta?.gridView || marker.data?._meta?.gridAction),
+						chapter,
+					})
+				}
+				if (stepInfo.length > 0) {
+					collectedTours.push({
+						...rawTour,
+						steps: normalizedSteps,
+						stepInfo,
+						duration: stepInfo.reduce((sum, si) => sum + (si.duration || 0), 0),
+						initialStep: 0,
+					})
+				}
+			}
+		}
+		this.bundleTours = collectedTours.length > 0 ? collectedTours : undefined
 		await gallery._openOn(this)
 		return gallery
 	}
