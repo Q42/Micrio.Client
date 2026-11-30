@@ -143,4 +143,24 @@ describe('decodeV5Id', () => {
 	it('is deterministic for the same id', () => {
 		expect(decode('KUMwoaU', {})).toEqual(decode('KUMwoaU', {}))
 	})
+
+	it('decodes single-file bundle flag (bit 5), 360 (bit 3), and EU region without forcing dz', () => {
+		// 'a' has getIdVal('a') = 0 -> packed char at index 1.
+		// 'J' = 32 (0b100000): bundle, 2D, r2, webp
+		expect(decode('aJbcdef', {})).toEqual({
+			is360: false,
+			isWebP: true,
+			isPng: false,
+			isBundle: true,
+			path: 'https://r2.micr.io/',
+		})
+		// 'V' = 44 (0b101100): bundle, 360, eu, webp
+		expect(decode('aVbcdef', {})).toEqual({
+			is360: true,
+			isWebP: true,
+			isPng: false,
+			isBundle: true,
+			path: 'https://eu.micr.io/',
+		})
+	})
 })

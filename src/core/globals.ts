@@ -38,6 +38,9 @@ const MICRIO_TLD: string = getMicrioTLD()
 /** Base URL for the viewer data API (info.json, album JSON, spaces JSON). @internal */
 export const VIEWER_BASE = `https://viewer.${MICRIO_TLD}/`
 
+/** Base URL for the Micrio IIIF Image API service. @internal */
+export const IIIF_BASE = `https://iiif.${MICRIO_TLD}`
+
 /** Default tile size used throughout the application when none is specified by the bundle. @internal */
 export const DEFAULT_TILE_SIZE = 1024
 

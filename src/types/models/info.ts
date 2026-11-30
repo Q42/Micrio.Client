@@ -100,6 +100,10 @@ export namespace ImageInfo {
 		isPng?: boolean
 		/** The tiled image is in DeepZoom format */
 		isDeepZoom?: boolean
+		/** The image tiles are stored in a single-file bundle served via IIIF tile endpoints */
+		isBundle?: boolean
+		/** Optional IIIF service base URL override for bundled tile images */
+		iiifBase?: string
 		/** The image has a IIIF source */
 		isIIIF?: boolean
 		/** Use a custom, single source uri for the zoomable image / video */

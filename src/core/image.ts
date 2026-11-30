@@ -5,10 +5,10 @@ import type { Engine } from '$render/engine'
 import type { TileCanvas } from '$render/tile-canvas'
 import type { OmniUI } from '$gallery/omni'
 
-import { BASEPATH, BASEPATH_V5, BASEPATH_V5_EU, DEFAULT_TILE_SIZE, VIEWER_BASE } from './globals'
+import { BASEPATH, BASEPATH_V5, BASEPATH_V5_EU, DEFAULT_TILE_SIZE, IIIF_BASE, VIEWER_BASE } from './globals'
 import { Camera } from './camera'
 import { writable, get } from '$core/store'
-import { decodeV5Id, randomUUID } from '$utils/id'
+import { decodeV5Id, getIdVal, randomUUID } from '$utils/id'
 import { DataLoader } from '$utils/dataLoader'
 import { State } from './state'
 import { createElement, loadScript } from '$utils/dom'
@@ -273,6 +273,12 @@ export class MicrioImage {
 		if (!i.isIIIF && this.id.length === 7) {
 			decodeV5Id(this.id, i)
 		}
+		if (!i.isIIIF && !i.isBundle && i.tilesId?.length === 7) {
+			const tb = getIdVal(i.tilesId[1 + (getIdVal(i.tilesId) % 6)])
+			if ((tb >> 5) & 1) {
+				i.isBundle = true
+			}
+		}
 
 		// Determine tile base path
 		const isV5Imported = this.id.length === 6 && this.id.startsWith('i') && !this.id.includes('/')
@@ -359,7 +365,9 @@ export class MicrioImage {
 		// Derived flags & properties
 		this._noImage = this._noImage || this._isOmni || (!i.id && !i.tilesId)
 		this.#extension = i.tileExtension || (i.isPng && 'png') || (i.isWebP && 'webp') || 'jpg'
-		if (i.format === 'dz') {
+		if (i.isBundle) {
+			i.isDeepZoom = false
+		} else if (i.format === 'dz') {
 			i.isDeepZoom = true
 		}
 		this._is360 = Boolean(i.is360)
@@ -517,23 +525,26 @@ export class MicrioImage {
 	_getTileSrc(layer: number, x: number, y: number, frame?: number): string | undefined {
 		const i = this.#info
 
-		// Adjust layer index for DeepZoom format
-		if (i.isDeepZoom) {
-			layer = this.#dzLevels - layer
-		}
-
-		// Handle IIIF URL generation
-		if (i.isIIIF) {
+		// Handle IIIF URL generation (external IIIF sources and single-file tile bundles)
+		if (i.isIIIF || i.isBundle) {
 			const tileSize = i.tileSize ?? DEFAULT_TILE_SIZE
 			const ts = Math.pow(2, layer) * tileSize
 			const left = Math.min(i.width, x * ts)
 			const top = Math.min(i.height, y * ts)
 			const regionW = Math.min(i.width - left, ts)
 			const regionH = Math.min(i.height - top, ts)
-			const sizeW = Math.round(Math.min(tileSize, (regionW / ts) * tileSize))
-			const sizeH = Math.round(Math.min(tileSize, (regionH / ts) * tileSize))
-			const ext = i.isWebP || i.preferredFormats?.includes('webp') ? 'webp' : (i.preferredFormats?.[0] ?? 'jpg')
-			return `${i.path}/${i.id}/${[left, top, regionW, regionH].join(',')}/${[sizeW, sizeH].join(',')}/0/default.${ext}`
+			const sizeW = Math.max(1, Math.round(Math.min(tileSize, (regionW / ts) * tileSize)))
+			const sizeH = Math.max(1, Math.round(Math.min(tileSize, (regionH / ts) * tileSize)))
+			const base = i.isBundle ? (i.iiifBase ?? IIIF_BASE).replace(/\/$/, '') : i.path
+			const tileId = i.isBundle ? `${i.tilesId || i.id}${frame !== undefined ? `/${frame}` : ''}` : i.id
+			const iiifExt = i.isWebP || i.preferredFormats?.includes('webp') ? 'webp' : (i.preferredFormats?.[0] ?? 'jpg')
+			const ext = i.isBundle ? this.#extension : iiifExt
+			return `${base}/${tileId}/${[left, top, regionW, regionH].join(',')}/${[sizeW, sizeH].join(',')}/0/default.${ext}`
+		}
+
+		// Adjust layer index for DeepZoom format
+		if (i.isDeepZoom) {
+			layer = this.#dzLevels - layer
 		}
 
 		// Throw error if trying to get tile for a video (shouldn't happen)
