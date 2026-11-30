@@ -20,6 +20,31 @@ import {
 	type VideoTourState,
 } from './videotour-state'
 
+/** Active owners of `data-video-tour-active` per viewer, so an outgoing teardown cannot clear another owner's flag. */
+const activeVideoTours = new WeakMap<HTMLMicrioElement, Set<object>>()
+
+/**
+ * Registers or releases an owner of `data-video-tour-active` on `micrio`.
+ * @internal
+ */
+export function setVideoTourActive(micrio: HTMLMicrioElement, owner: object, active: boolean): void {
+	let owners = activeVideoTours.get(micrio)
+	if (active) {
+		if (!owners) {
+			owners = new Set()
+			activeVideoTours.set(micrio, owners)
+		}
+		owners.add(owner)
+		micrio.dataset.videoTourActive = ''
+	} else if (owners) {
+		owners.delete(owner)
+		if (owners.size === 0) {
+			activeVideoTours.delete(micrio)
+			delete micrio.dataset.videoTourActive
+		}
+	}
+}
+
 /**
  * Internal representation of a segment in a video tour timeline.
  * @internal
@@ -124,7 +149,7 @@ export class VideoTourInstance {
 			this.#micrio.events.enabled.set(true)
 		}
 		this.#deactivateEvents()
-		delete this.#micrio.dataset.videoTourActive
+		setVideoTourActive(this.#micrio, this, false)
 		clearTimeout(this.#_to)
 		if (this.#playing) {
 			this.#image.camera.stop()
@@ -389,7 +414,7 @@ export class VideoTourInstance {
 
 	/** Sets playing state attributes and dispatches events. @internal */
 	#startedPlaying(): void {
-		this.#micrio.dataset.videoTourActive = ''
+		setVideoTourActive(this.#micrio, this, true)
 		this.#micrio.events._dispatch('videotour-play')
 		if (this.#unhookEvents) {
 			this.#micrio.events.enabled.set(false)
