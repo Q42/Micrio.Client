@@ -435,7 +435,9 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			$visible,
 			showMarkers,
 			(i) =>
-				!i.opts?.isEmbed && !isSplitSecondary(i) && (Boolean(i.$data?.markers?.length) || Boolean(micrio.spaceData)),
+				(!i.opts?.isEmbed || Boolean(i.opts?.useParentCamera)) &&
+				!isSplitSecondary(i) &&
+				(Boolean(i.$data?.markers?.length) || Boolean(micrio.spaceData)),
 		)
 
 		this.#syncImageLayer(

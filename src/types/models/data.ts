@@ -429,6 +429,8 @@ export namespace ImageData {
 		scrollable?: boolean
 		/** Don't reset view when tour ends */
 		keepLastStep?: boolean
+		/** Zoom out to full view before transitioning to another image/page in multi-image or album tours */
+		zoomOutBeforeTransition?: boolean
 		/** Chapter-based multi-video serial tour */
 		isSerialTour?: boolean
 		/** Print the chapters in the interface */

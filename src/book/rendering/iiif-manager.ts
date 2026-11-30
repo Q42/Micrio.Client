@@ -65,8 +65,8 @@ export class IIIFTextureManager {
 			const front = images[p * 2]
 			const back = images[p * 2 + 1]
 			this.#states[p] = [
-				this.#newSideState(front?.id ?? '', front?.width ?? 0),
-				this.#newSideState(back?.id ?? '', back?.width ?? 0),
+				this.#newSideState(front?.tilesId || front?.id || '', front?.width ?? 0),
+				this.#newSideState(back?.tilesId || back?.id || '', back?.width ?? 0),
 			]
 		}
 	}

@@ -8,6 +8,7 @@ import type { GalleryConfig } from '$types/models/info'
 import { i18n } from '$core/i18n/strings'
 import { get, writable } from '$core/store'
 import { Frame } from '$core/frame'
+import { Camera } from '$core/camera'
 import { OmniUI } from '$gallery/omni'
 import { SwipeGallery } from '$gallery/swipe'
 import { createElement, isEditableTarget } from '$utils/dom'
@@ -176,6 +177,12 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			const num = (pageImages?.length ?? 1) - 1
 			this.#parentImage.canvas?._setActiveImage(imgIdx, num)
 			this.#parentImage.camera.setView([0, 0, 1, 1])
+			const v = get(this.#parentImage.state.view)
+			if (v !== undefined) {
+				for (const idx of pageImages ?? []) {
+					this.#images[idx]?.state.view.set(v)
+				}
+			}
 		}
 		if (this.#parentImage.album) {
 			this.#parentImage.album.hooked = true
@@ -522,7 +529,9 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			this.#currentImageIdx = startImageIdx
 			this.#currentPage = pageIdx
 			this.#syncPageCamera()
+			controller._setZoomOutHandler(() => this.#swipeGallery?._zoomOutCurrentPage() ?? Promise.resolve())
 			this._addCleanup(() => {
+				controller._setZoomOutHandler()
 				parent.camera._zoomOverride = undefined
 				parent.camera._isZoomedInOverride = undefined
 			})
@@ -530,12 +539,36 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			album.hooked = true
 		} else if (isBook3D) {
 			this.#loadBook3d(parent, controller._items, startImageIdx, controller._config)
+			controller._setZoomOutHandler(() => this.#book3d?.flyToFullView() ?? Promise.resolve())
+			this._addCleanup(() => {
+				controller._setZoomOutHandler()
+			})
 		} else {
-			// Switch gallery: embed all images on the parent canvas
+			// Switch gallery: embed all images on the parent canvas, keeping each image's own
+			// Camera bound to the parent canvas so coordinates & marker views remap through `opts.area`.
 			for (const d of images) {
-				d.camera = parent.camera
+				d.camera ??= new Camera(d)
+				if (parent.canvas !== undefined) {
+					d.camera._bindEngineCanvas(parent.canvas)
+				}
 				void engine._addEmbed(d, parent, { opacity: 0, asImage: true })
 			}
+			this._addCleanup(
+				parent.state.view.subscribe((v) => {
+					if (v === undefined) {
+						return
+					}
+					for (const imgIndex of this.#pageToImages[this.#currentPage] ?? []) {
+						this.#images[imgIndex]?.state.view.set(v)
+					}
+				}),
+			)
+			controller._setZoomOutHandler(() =>
+				parent.camera.isZoomedOut() ? Promise.resolve() : parent.camera.flyToFullView(),
+			)
+			this._addCleanup(() => {
+				controller._setZoomOutHandler()
+			})
 			const pageImages = this.#pageToImages[pageIdx]
 			const num = (pageImages?.length ?? 1) - 1
 			parent.canvas?._setActiveImage(pageImages[0], num)
@@ -582,6 +615,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			_canvas: micrio.canvas.element,
 			_images: items,
 			_startPageIdx: pageIdx,
+			_hardCover: typeof config.settings?.hardcover === 'boolean' ? config.settings.hardcover : undefined,
 			_lightingPreset: typeof config.settings?.lighting === 'string' ? config.settings.lighting : undefined,
 			_useIndividualAspects: individualAspects,
 			_seeThroughMargins: individualAspects,
@@ -825,8 +859,14 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// `Frame` only removes a callback by running it, so a book left mid-flip keeps queuing its
 		// own frame forever — and keeps driving `img.visible`/`state.view` on this removed gallery.
 		// `#loadBook3d` already stops a book it replaces; the teardown path has to do the same.
-		this.#book3d?._stop()
-		this.#book3d = undefined
+		if (this.#book3d) {
+			this.#book3d._stop()
+			this.#book3d = undefined
+			const micrio = this.#parentImage?.engine.micrio
+			if (micrio?.isConnected) {
+				micrio.events.hookZoom()
+			}
+		}
 		this.#omni?.destroy()
 		this.#omni = undefined
 		this.#swipeGallery?._destroy()

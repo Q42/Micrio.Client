@@ -139,6 +139,7 @@ export class Gallery {
 	readonly _images: MicrioImage[]
 
 	#parent: MicrioImage | null = null
+	#zoomOutHandler: (() => Promise<void>) | undefined
 
 	/** @internal */
 	readonly _items: Models.ImageInfo.ImageInfo[]
@@ -589,6 +590,45 @@ export class Gallery {
 	}
 
 	// --- Navigation ---
+	/** @internal Registers the active gallery UI's zoom-out handler for tour transitions. */
+	_setZoomOutHandler(handler?: () => Promise<void>): void {
+		this.#zoomOutHandler = handler
+	}
+
+	/** @internal Maps an image ID to its spread-aware logical page index, or `-1` if absent. */
+	_getPageIndex(imageId: string): number {
+		const imgIdx = this._images.findIndex((i) => i.id === imageId)
+		if (imgIdx < 0) {
+			return -1
+		}
+		return this._getPageLayout().pages.findIndex((p) => p.includes(imgIdx))
+	}
+
+	/** @internal True when navigating to `targetImageId` will cross to a different page/image. */
+	_willChangePage(targetImageId: string): boolean {
+		if (this._config.type === 'grid') {
+			const focused = this.grid?.$focussed
+			return Boolean(focused && focused.id !== targetImageId)
+		}
+		const targetPage = this._getPageIndex(targetImageId)
+		const curPage = this.#parent?.album?.currentIndex
+		return targetPage >= 0 && curPage !== undefined && targetPage !== curPage
+	}
+
+	/** @internal Smoothly zooms the currently active page/image back to its full view. */
+	async _zoomOutCurrentPage(): Promise<void> {
+		if (this.#zoomOutHandler) {
+			await this.#zoomOutHandler()
+			return
+		}
+		if (this._config.type === 'grid') {
+			const focused = this.grid?.$focussed
+			if (focused && !focused.camera.isZoomedOut()) {
+				await focused.camera.flyToFullView()
+			}
+		}
+	}
+
 	gotoId = (id: string): Promise<MicrioImage | undefined> => this.goto(this._images.findIndex((i) => i.id === id))
 	goto = (index: number): Promise<MicrioImage | undefined> =>
 		this.#parent?.album?.goto(index) ?? Promise.resolve(this._images[index])

@@ -12,6 +12,7 @@ import {
 	type SerialEvent,
 	type SerialState,
 } from './serial-tour-state'
+import { zoomOutBeforePageTransition } from './zoom-out'
 import '$media/media'
 
 /** Properties for the serial tour component. @internal */
@@ -277,6 +278,12 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 		}
 
 		if (si.micrioId && micrio.$current?.id !== si.micrioId) {
+			if (this.#props.tour?.zoomOutBeforeTransition) {
+				await zoomOutBeforePageTransition(micrio, this.#props.tour, si.micrioId)
+				if (signal.aborted || !this.isConnected || this.#machine?.$state.runId !== runId) {
+					return
+				}
+			}
 			await micrio.open(si.micrioId, { startView })
 			if (signal.aborted || !this.isConnected || this.#machine?.$state.runId !== runId) {
 				return

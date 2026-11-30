@@ -263,6 +263,13 @@ export class OrbitCamera {
 		}
 	}
 
+	_resetZoom(defaultPhi: number): void {
+		this._manualZoomActive = false
+		this.#targetRadius = this._maxRadius
+		this.#targetTarget._set(0, 0, 0)
+		this.#targetPhi = defaultPhi
+	}
+
 	_zoom(delta: number, hitPoint?: Vec3): void {
 		const oldRadius = this.#targetRadius
 		this.#targetRadius += delta * this._zoomSpeed

@@ -7,6 +7,7 @@ import { get } from '$core/store'
 import { i18n } from '$core/i18n/strings'
 import { DataLoader } from '$utils/dataLoader'
 import { setVideoTourActive } from '$media/videotour'
+import { zoomOutBeforePageTransition } from './zoom-out'
 import '$ui/button'
 import '$media/media'
 
@@ -175,6 +176,13 @@ export class MicrioTour extends MicrioElement<TourProps> {
 				if (prevIdx >= 0 && !keepPopupsDuringTour) {
 					micrio.state.popup.set(undefined)
 					micrio.state.popover.set(undefined)
+				}
+
+				if (mt.zoomOutBeforeTransition && si.micrioId) {
+					await zoomOutBeforePageTransition(micrio, mt, si.micrioId)
+					if (!this.isConnected || this.#currentStep !== newIdx) {
+						return
+					}
 				}
 
 				// If the new step has a video tour, use its first timeline viewport as the start view

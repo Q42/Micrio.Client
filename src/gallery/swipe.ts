@@ -31,6 +31,7 @@ export class SwipeGallery {
 	#stripDragActive = false
 	#stripDragHorizontal = false
 	#stripDragStartY = 0
+	#viewUnsubs: (() => void)[] = []
 
 	constructor(
 		micrio: HTMLMicrioElement,
@@ -119,6 +120,13 @@ export class SwipeGallery {
 				// Input on a spread's right half belongs to the page canvas, never to this image.
 				follower._isPassiveSecondary = true
 				void engine._addEmbed(follower, leader, { asImage: true, opacity: 1 })
+				this.#viewUnsubs.push(
+					leader.state.view.subscribe((v) => {
+						if (v !== undefined) {
+							follower.state.view.set(v)
+						}
+					}),
+				)
 			}
 
 			leader.camera.setArea([page - startPage, 0, 1, 1], { direct: true, noDispatch: true })
@@ -134,6 +142,16 @@ export class SwipeGallery {
 	#canSwipe(): boolean {
 		const camera = this.#pageLeader(this.#getCurrentPage())?.camera
 		return camera !== undefined && camera.isZoomedOut()
+	}
+
+	/** Smoothly zooms the current page (or spread) back to its full fit view. @internal */
+	async _zoomOutCurrentPage(): Promise<void> {
+		const page = this.#getCurrentPage()
+		const leader = this.#pageLeader(page)
+		if (leader === undefined || leader.camera.isZoomedOut()) {
+			return
+		}
+		await leader.camera.flyToView(this.#pageBoxes[page] ?? [0, 0, 1, 1])
 	}
 
 	/** Animate the strip to the given page. Resolves once the slide (and any zoom-out flight) has completed. */
@@ -365,6 +383,9 @@ export class SwipeGallery {
 		if (this.#slideTick) {
 			Frame.cancel(this.#slideTick)
 			this.#slideTick = undefined
+		}
+		while (this.#viewUnsubs.length > 0) {
+			this.#viewUnsubs.pop()?.()
 		}
 		this.#resetDrag()
 	}

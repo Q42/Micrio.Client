@@ -28,6 +28,7 @@ import {
 	USE_INDIVIDUAL_ASPECTS,
 	VIEWPORT_MARGIN_PCT,
 	DEFAULT_CAMERA_PHI,
+	IIIF_BASE_URL,
 	HARD_COVER,
 	TILT_SHIFT_ENABLED,
 	SEE_THROUGH_MARGINS,
@@ -122,6 +123,10 @@ export class BookViewer {
 	#lightingPreset!: string
 	/** When false, the 90° rotate-view feature is disabled and its UI is hidden. */
 	#allowRotation: boolean
+	/** Base URL for IIIF texture fetching (both hi-res streaming and fallback thumbnails). */
+	#iiifBaseUrl: string
+	/** Waiters for an in-flight `flyToFullView()` zoom-out animation. */
+	#zoomOutWaiters: { resolve: () => void; timeout: ReturnType<typeof setTimeout> }[] = []
 
 	#pageCount = 0
 	#pageAspects: Float32Array = new Float32Array(0)
@@ -211,6 +216,7 @@ export class BookViewer {
 		this.#hardCover = options._hardCover ?? HARD_COVER
 		this.#seeThroughMargins = options._seeThroughMargins ?? SEE_THROUGH_MARGINS
 		this.#allowRotation = options._allowRotation ?? true
+		this.#iiifBaseUrl = options._iiifBaseUrl ?? IIIF_BASE_URL
 
 		this._ready = this.#init(options)
 	}
@@ -324,6 +330,40 @@ export class BookViewer {
 	zoom(delta: number): void {
 		this.#camera._zoom(delta)
 		this.#requestFrame()
+	}
+
+	/** Smoothly zooms the book camera back to the full fit view. Resolves once settled. */
+	flyToFullView(): Promise<void> {
+		if (this.#stopped || this.#camera === undefined || !this.isZoomedIn()) {
+			return Promise.resolve()
+		}
+		this.#camera._resetZoom(DEFAULT_CAMERA_PHI)
+		this.#requestFrame()
+		return new Promise<void>((resolve) => {
+			const waiter = {
+				resolve,
+				timeout: setTimeout(() => {
+					const idx = this.#zoomOutWaiters.indexOf(waiter)
+					if (idx >= 0) {
+						this.#zoomOutWaiters.splice(idx, 1)
+					}
+					resolve()
+				}, 1500),
+			}
+			this.#zoomOutWaiters.push(waiter)
+		})
+	}
+
+	#flushZoomOutWaiters(): void {
+		if (this.#zoomOutWaiters.length === 0) {
+			return
+		}
+		const waiters = this.#zoomOutWaiters
+		this.#zoomOutWaiters = []
+		for (const waiter of waiters) {
+			clearTimeout(waiter.timeout)
+			waiter.resolve()
+		}
 	}
 
 	/**
@@ -817,6 +857,7 @@ export class BookViewer {
 		this.#gotoMachine.send({ type: 'cancel' })
 		// Resolve whoever is waiting on that cascade instead of leaving them on the 3 s fallback.
 		this.#flushGotoWaiters()
+		this.#flushZoomOutWaiters()
 		this.#iiifManager?._destroy()
 		this.#iiifManager = null
 		if (this.#renderer !== undefined) {
@@ -1524,6 +1565,9 @@ export class BookViewer {
 		}
 		this.#camera._update(dt)
 		this.#updateViewportClamp()
+		if (this.#zoomOutWaiters.length > 0 && !this.#camera._isMoving()) {
+			this.#flushZoomOutWaiters()
+		}
 		this.#renderer._render(this.#camera)
 		const drawn = this.#getDrawnImageBounds()
 		if (this.#onViewChange && this.#camera._isMoving()) {
@@ -1753,6 +1797,21 @@ export class BookViewer {
 		}
 	}
 
+	async #loadBaseBitmap(img: Models.ImageInfo.ImageInfo): Promise<TextureBitmap> {
+		try {
+			return await archive._getImageById(img.id)
+		} catch {
+			// Live draft / non-archived books (e.g. opened via `openGallery(bundles, config)`)
+			// fall back to a compact IIIF thumbnail for base page textures.
+			const tileId = img.tilesId || img.id
+			const res = await fetch(`${this.#iiifBaseUrl}/${tileId}/full/!256,/0/default.webp`)
+			if (!res.ok) {
+				throw new Error(`HTTP ${res.status}`)
+			}
+			return await createImageBitmap(await res.blob())
+		}
+	}
+
 	async #loadPageTextures(images: Models.ImageInfo.ImageInfo[]): Promise<void> {
 		const pageCnt = Math.ceil(images.length / 2)
 
@@ -1766,9 +1825,11 @@ export class BookViewer {
 					let frontBitmap: TextureBitmap | undefined
 					let backBitmap: TextureBitmap | undefined
 					try {
-						frontBitmap = await archive._getImageById(frontImg.id)
-						backBitmap = backImg !== undefined ? await archive._getImageById(backImg.id) : frontBitmap
-						this.#renderer._setPageTextures(p, frontBitmap, backBitmap)
+						frontBitmap = await this.#loadBaseBitmap(frontImg)
+						backBitmap = backImg !== undefined ? await this.#loadBaseBitmap(backImg) : frontBitmap
+						if (!this.#stopped) {
+							this.#renderer._setPageTextures(p, frontBitmap, backBitmap)
+						}
 					} catch (err) {
 						console.warn(`Failed to load textures for page ${p}:`, err)
 					} finally {

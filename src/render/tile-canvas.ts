@@ -508,7 +508,7 @@ export class TileCanvas {
 						m._setImageVisible(image, (image._doRender = false))
 					}
 				} else {
-					if (i > 0 && !image._doRender) {
+					if ((i > 0 || this._noImage) && !image._doRender) {
 						m._setImageVisible(image, (image._doRender = true))
 					}
 					if (image._isVideo && image._isVideoPlaying) {
