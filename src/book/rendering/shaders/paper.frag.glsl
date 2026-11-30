@@ -43,6 +43,7 @@ uniform float S[MAX_POINT_LIGHTS]; // uPointLightIntensity
 uniform vec4 T; // uFrontRegion (uMin, vMin, fU, fV) — sub-rectangle of the page UV space the front texture occupies
 uniform vec4 U; // uBackRegion
 uniform float V; // uSeeThroughMargins — discard fully transparent margin fragments so pages behind show through
+uniform float W; // uFaceMode (0 = two-sided PaperMesh, 1 = CoverMesh front/sides, -1 = CoverMesh back)
 
 out vec4 o; // fragColor
 
@@ -66,11 +67,12 @@ void main() {
   // when the region spans it entirely.
   vec4 reg; // region (uMin, vMin, fU, fV)
   vec2 c0; // page UV (sampled space)
-  if (gl_FrontFacing) {
+  bool isFront = W > 0.5 ? true : (W < -0.5 ? false : gl_FrontFacing);
+  if (isFront) {
     c0 = Z;
     reg = T;
   } else {
-    c0 = vec2(1.0 - Z.x, Z.y);
+    c0 = W < -0.5 ? Z : vec2(1.0 - Z.x, Z.y);
     reg = U;
   }
   float mask = 1.0;
@@ -92,8 +94,8 @@ void main() {
   if (V > 0.5 && mask < 0.01) discard;
 
   // Choose base color and texture based on face (blend low-res ↔ A ↔ B hi-res)
-  vec4 x = gl_FrontFacing ? s(F, H, I, L, M, q) : s(G, J, K, N, O, q);
-  vec3 b = gl_FrontFacing ? D : E;
+  vec4 x = isFront ? s(F, H, I, L, M, q) : s(G, J, K, N, O, q);
+  vec3 b = isFront ? D : E;
 
   vec3 g = mix(b, x.rgb * b, x.a); // surfaceColor
 

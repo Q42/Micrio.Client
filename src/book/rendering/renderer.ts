@@ -1,7 +1,10 @@
 import type { PaperMesh } from '../geometry/paper-mesh'
+import { CoverMesh } from '../geometry/cover-mesh'
 import type { Mat4 } from '$render/mat'
 import type { OrbitCamera } from '../core/orbit-camera'
 import {
+	GRID_COLS,
+	GRID_ROWS,
 	FRONT_COLOR,
 	BACK_COLOR,
 	TILT_SHIFT_ENABLED,
@@ -28,6 +31,8 @@ interface MeshData {
 	_texCoordVBO: WebGLBuffer
 	_indexEBO: WebGLBuffer
 	_indexCount: number
+	/** Non-zero for CoverMesh: index count of one face grid (front face = [0..n), back face = [n..2n), bevels = [2n..end)). */
+	_coverFaceIndexCount: number
 	_pageIndex: number
 }
 
@@ -61,6 +66,7 @@ interface PaperUniformLocations {
 	_frontRegion: WebGLUniformLocation | null
 	_backRegion: WebGLUniformLocation | null
 	_seeThrough: WebGLUniformLocation | null
+	_faceMode: WebGLUniformLocation | null
 }
 
 interface BlurHUniformLocations {
@@ -192,6 +198,7 @@ export class PaperRenderer {
 			_frontRegion: getUniform('T'),
 			_backRegion: getUniform('U'),
 			_seeThrough: getUniform('V'),
+			_faceMode: getUniform('W'),
 		}
 
 		this.#meshDatas = meshes.map((m, i) => this.#createMeshData(m, i))
@@ -420,6 +427,7 @@ export class PaperRenderer {
 			_texCoordVBO: texCoordVBO,
 			_indexEBO: indexEBO,
 			_indexCount: mesh._indexBuffer.length,
+			_coverFaceIndexCount: mesh instanceof CoverMesh ? (GRID_ROWS - 1) * (GRID_COLS - 1) * 6 : 0,
 			_pageIndex: pageIndex,
 		}
 	}
@@ -481,7 +489,23 @@ export class PaperRenderer {
 		)
 
 		gl.bindVertexArray(md._vao)
-		gl.drawElements(gl.TRIANGLES, md._indexCount, gl.UNSIGNED_INT, 0)
+		const fc = md._coverFaceIndexCount
+		if (fc > 0) {
+			// CoverMesh: draw front face, back face, and side bevels with explicit face mode
+			// so true rigid-body rotation renders the physically outward-facing side cleanly.
+			gl.uniform1f(this.#paperULoc._faceMode, 1)
+			gl.drawElements(gl.TRIANGLES, fc, gl.UNSIGNED_INT, 0)
+			gl.uniform1f(this.#paperULoc._faceMode, -1)
+			gl.drawElements(gl.TRIANGLES, fc, gl.UNSIGNED_INT, fc * 4)
+			const sideCount = md._indexCount - fc * 2
+			if (sideCount > 0) {
+				gl.uniform1f(this.#paperULoc._faceMode, 1)
+				gl.drawElements(gl.TRIANGLES, sideCount, gl.UNSIGNED_INT, fc * 2 * 4)
+			}
+		} else {
+			gl.uniform1f(this.#paperULoc._faceMode, 0)
+			gl.drawElements(gl.TRIANGLES, md._indexCount, gl.UNSIGNED_INT, 0)
+		}
 	}
 
 	/**

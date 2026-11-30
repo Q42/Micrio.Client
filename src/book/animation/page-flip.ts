@@ -225,6 +225,7 @@ export class PageFlipAnimator {
 
 		const pos = mesh._positions
 		const rest = mesh._restPositions
+		const pivotY = mesh._yOffset
 
 		let pivotX = 0
 		if (mesh instanceof CoverMesh) {
@@ -232,10 +233,10 @@ export class PageFlipAnimator {
 		}
 
 		for (let i = 0; i < pos.length; i += 3) {
-			const rx = rest[i]
-			const ry = rest[i + 1]
-			pos[i] = pivotX + (rx - pivotX) * cosA
-			pos[i + 1] = (rx - pivotX) * sinA + ry
+			const dx = rest[i] - pivotX
+			const dy = rest[i + 1] - pivotY
+			pos[i] = pivotX + dx * cosA - dy * sinA
+			pos[i + 1] = pivotY + dx * sinA + dy * cosA
 			pos[i + 2] = rest[i + 2]
 		}
 	}

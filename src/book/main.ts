@@ -1,4 +1,4 @@
-import { PaperMesh } from './geometry/paper-mesh'
+import { PaperMesh, VERTEX_COUNT } from './geometry/paper-mesh'
 import { CoverMesh } from './geometry/cover-mesh'
 import { PaperRenderer } from './rendering/renderer'
 import { InputHandler } from './input/input'
@@ -1211,9 +1211,8 @@ export class BookViewer {
 		const front = new Float32Array(pageCnt * 4)
 		const back = new Float32Array(pageCnt * 4)
 		for (let p = 0; p < pageCnt; p++) {
-			const isCover = this.#meshes[p] instanceof CoverMesh
 			this.#setRegion(front, p, computeTexRegion(frontAspects[p], pageAspect, false))
-			this.#setRegion(back, p, computeTexRegion(backAspects[p], pageAspect, !isCover))
+			this.#setRegion(back, p, computeTexRegion(backAspects[p], pageAspect, true))
 		}
 		this.#frontRegions = front
 		this.#backRegions = back
@@ -1246,7 +1245,8 @@ export class BookViewer {
 		if (!hit || hit._meshIndex !== pageIndex) {
 			return null
 		}
-		const uMapped = side === 0 ? hit._u : 1 - hit._u
+		const isCover = this.#meshes[pageIndex] instanceof CoverMesh
+		const uMapped = isCover || side === 0 ? hit._u : 1 - hit._u
 		const r = this.#textureRegion(pageIndex, side)
 		const x = r && r.fU > 0 ? (uMapped - r.uMin) / r.fU : uMapped
 		const y = r && r.fV > 0 ? (hit._v - r.vMin) / r.fV : hit._v
@@ -1384,18 +1384,14 @@ export class BookViewer {
 			const crossedToLeft = startedOnRight && progress > 0.5
 			const crossedToRight = startedOnLeft && progress < 0.5
 
-			if (crossedToLeft) {
+			if (crossedToLeft && dragPageIndex === this.#currentPage && this.#currentPage < this.#pageCount - 1) {
 				this.#flipAnimator._endDrag(dragPageIndex, 1)
-				if (dragPageIndex === this.#currentPage && this.#currentPage < this.#pageCount - 1) {
-					this.#currentPage++
-					this.#onPageChange?.(this.#currentPage)
-				}
-			} else if (crossedToRight) {
+				this.#currentPage++
+				this.#onPageChange?.(this.#currentPage)
+			} else if (crossedToRight && dragPageIndex === this.#currentPage - 1 && this.#currentPage > 0) {
 				this.#flipAnimator._endDrag(dragPageIndex, -1)
-				if (dragPageIndex === this.#currentPage - 1 && this.#currentPage > 0) {
-					this.#currentPage--
-					this.#onPageChange?.(this.#currentPage)
-				}
+				this.#currentPage--
+				this.#onPageChange?.(this.#currentPage)
 			} else {
 				this.#flipAnimator._endDrag(dragPageIndex, startedOnRight ? -1 : 1)
 			}
@@ -1496,7 +1492,16 @@ export class BookViewer {
 	}
 
 	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
-		return this.#raycastPage(screenX, screenY)
+		const hit = this.#raycastPage(screenX, screenY)
+		if (!hit) {
+			return null
+		}
+		// Only the top-most turnable page on either side of the current spread may be dragged:
+		// - right side: `#currentPage`, except the final page which has no next spread
+		// - left side: `#currentPage - 1`, when open past the front cover
+		const canDragRight = hit.pageIndex === this.#currentPage && this.#currentPage < this.#pageCount - 1
+		const canDragLeft = hit.pageIndex === this.#currentPage - 1 && this.#currentPage > 0
+		return canDragRight || canDragLeft ? hit : null
 	}
 
 	#handlePageClick = (screenX: number, screenY: number): PageClickResult | null => {
@@ -1713,7 +1718,11 @@ export class BookViewer {
 
 	#snapPageSpineY(pi: number, targetY: number, updateRenderer: boolean, updatePrev: boolean): void {
 		const m = this.#meshes[pi]
-		const delta = targetY - m._positions[1]
+		// Align each rigid cover by its inner face (back face for front cover `pi === 0`,
+		// front face for back cover) so cover board thickness always extends strictly outward
+		// from the paper block and never pokes through adjacent interior pages.
+		const currentY = m instanceof CoverMesh && pi === 0 ? m._positions[VERTEX_COUNT * 3 + 1] : m._positions[1]
+		const delta = targetY - currentY
 		if (Math.abs(delta) <= 0.0001) {
 			return
 		}

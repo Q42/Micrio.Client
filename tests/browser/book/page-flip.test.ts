@@ -315,14 +315,18 @@ describe('PageFlipAnimator — hard covers', () => {
 		expect(Array.from(cover._invMasses).every((m) => m === 0)).toBe(true)
 		const progress = animator._getPageProgress(0)
 		expect(progress).toBeCloseTo(0.5, 3)
-		// The cover's pivot is (paperWidth/4)·(1 - coverScale) = -0.01, so the first
-		// vertex (rest x -0.02) rotates to -0.01 about it, with y following sin
+		// The cover's pivot is (pivotX, yOffset), rotating rigidly in 2D (preserving board thickness)
 		const pivotX = (cover._paperWidth / 4) * (1 - cover._coverScale)
-		const rx = cover._restPositions[0]
-		expect(cover._positions[0]).toBeCloseTo(pivotX + (rx - pivotX) * Math.cos(Math.PI / 2), 5)
-		expect(cover._positions[1]).toBeCloseTo((rx - pivotX) * Math.sin(Math.PI / 2) + cover._restPositions[1], 5)
+		const pivotY = cover._yOffset
+		const dx = cover._restPositions[0] - pivotX
+		const dy = cover._restPositions[1] - pivotY
+		expect(cover._positions[0]).toBeCloseTo(pivotX + dx * Math.cos(Math.PI / 2) - dy * Math.sin(Math.PI / 2), 5)
+		expect(cover._positions[1]).toBeCloseTo(pivotY + dx * Math.sin(Math.PI / 2) + dy * Math.cos(Math.PI / 2), 5)
 		// z is untouched by the rotation
 		expect(cover._positions[2]).toBeCloseTo(cover._restPositions[2], 6)
+		// At 90°, front and back faces are separated horizontally by the full cover thickness
+		const backVertexOffset = 140 * 3
+		expect(cover._positions[backVertexOffset] - cover._positions[0]).toBeCloseTo(cover._coverThickness, 5)
 	})
 
 	it('restores every masked inverse mass when the hard cover flip finishes', () => {
@@ -349,9 +353,11 @@ describe('PageFlipAnimator — hard covers', () => {
 		expect(animator._getPageDirection(0)).toBe(0)
 		expect(Array.from(cover._invMasses).every((m) => m === 1)).toBe(true)
 		expect(Array.from(cover._velocities).every((v) => v === 0)).toBe(true)
-		// At progress 1 the rotation has mirrored every vertex about the pivot
+		// At progress 1 the rigid 180° rotation mirrors x about pivotX and flips front/back y about yOffset
 		const pivotX = (cover._paperWidth / 4) * (1 - cover._coverScale)
 		expect(cover._positions[0]).toBeCloseTo(pivotX - (cover._restPositions[0] - pivotX), 5)
+		const backVertexOffset = 140 * 3
+		expect(cover._positions[backVertexOffset + 1] - cover._positions[1]).toBeCloseTo(cover._coverThickness, 5)
 	})
 })
 
