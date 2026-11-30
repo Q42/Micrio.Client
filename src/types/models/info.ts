@@ -501,6 +501,8 @@ export interface GalleryConfig {
 	type?: 'swipe' | 'switch' | 'grid' | 'book3d'
 	startId?: string
 	sort?: 'name' | '-name' | 'created' | '-created' | 'random'
+	/** Optional explicit page order (image IDs) overriding `sort`; any unlisted images follow in `sort` order. */
+	pageOrder?: string[]
 	isSpreads?: boolean
 	coverPages?: number
 	archive?: string

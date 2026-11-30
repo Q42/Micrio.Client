@@ -463,9 +463,18 @@ export class Gallery {
 				config.startId = aInfo.startId ?? opts?.startId
 			}
 		}
-		const { sort } = config
-		if (sort && index?.images) {
-			index.images.sort(Gallery.#sortArchiveImages(sort))
+		const { sort, pageOrder } = config
+		if (index?.images) {
+			if (sort) {
+				index.images.sort(Gallery.#sortArchiveImages(sort))
+			}
+			if (pageOrder?.length) {
+				const rank = new Map<string, number>()
+				for (let idx = 0; idx < pageOrder.length; idx++) {
+					rank.set(pageOrder[idx], idx)
+				}
+				index.images.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
+			}
 		}
 		const rawImages = index?.images ?? []
 
