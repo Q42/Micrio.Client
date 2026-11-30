@@ -70,10 +70,6 @@ import './main.css'
 
 /** Main layout custom element that orchestrates all UI layers (logo, controls, markers, popups, etc.) @internal */
 export class MicrioMain extends MicrioElement<MainProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-main'
-
-	#props: MainProps = {}
 	#info: Models.ImageInfo.ImageInfo | undefined
 	#settings: Writable<Models.ImageInfo.Settings> | undefined
 	#settingsUnsub: (() => void) | undefined
@@ -102,8 +98,6 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	#layers = [
-		'audio',
-		'media',
 		'logo',
 		'orgLogo',
 		'details',
@@ -206,17 +200,18 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		)
 		this._addCleanup(() => this.#settingsUnsub?.())
 		this._addCleanup(() => {
+			this.#destroyAudio()
+		})
+		this._addCleanup(() => {
 			for (const unsub of this.#dataUnsubs.values()) {
 				unsub()
 			}
 			this.#dataUnsubs.clear()
 		})
 
-		this._provide('mediaPaused', writable<boolean>(false))
-
 		const onlyMarkers = micrio.dataset.ui === 'markers'
 		if (onlyMarkers) {
-			this.#props.noHTML = true
+			this._props.noHTML = true
 		}
 
 		this._addCleanup(
@@ -317,11 +312,8 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<MainProps>) {
-		Object.assign(this.#props, props)
-		if (this.isConnected) {
-			this.#queueSync()
-		}
+	protected _render() {
+		this.#queueSync()
 	}
 
 	#syncDataSubscriptions(micrio: HTMLMicrioElement): void {
@@ -376,10 +368,10 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		const $info = this.#info
 		const $settings = this.#settings ? get(this.#settings) : undefined
 		const $data = micrio.$current ? get(micrio.$current.data) : undefined
-		const { error } = this.#props
-		const loadingProgress = this.#props.loadingProgress ?? 1
-		const noHTML = this.#props.noHTML ?? false
-		const noLogo = this.#props.noLogo ?? noHTML
+		const { error } = this._props
+		const loadingProgress = this._props.loadingProgress ?? 1
+		const noHTML = this._props.noHTML ?? false
+		const noLogo = this._props.noLogo ?? noHTML
 		const isMobile = micrio.canvas.$isMobile
 
 		const _360 = micrio.$current?._is360
@@ -414,17 +406,10 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			if (!this.#audioController) {
 				this.#audioImage = micrio.$current
 				this.#audioController = new MicrioAudioController(micrio, micrio.$current)
-				this._addCleanup(() => {
-					this.#destroyAudio()
-				})
 			}
 		} else {
 			this.#destroyAudio()
 		}
-
-		this.#show('media', Boolean(videoSrc) && Boolean($info), () => {
-			return createElement('div')
-		})
 
 		this.#show('logo', showLogo, () => createElement('micrio-logo'))
 
@@ -644,4 +629,4 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 }
 
-customElements.define(MicrioMain.tag, MicrioMain)
+customElements.define('micrio-main', MicrioMain)

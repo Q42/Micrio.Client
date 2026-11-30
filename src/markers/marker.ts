@@ -27,17 +27,12 @@ import './marker.css'
 
 /** Custom element representing a single interactive marker (default, link, media, or cluster type). */
 class MicrioMarker extends MicrioElement<MarkerProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-marker'
-
-	#props: Partial<MarkerProps> = {}
 	#opened = false
 	#behindCam = false
 	#x = 0
 	#y = 0
 	#scaleVal = 1
 	#w = 0
-	#matrix = ''
 	#fto: ReturnType<typeof setTimeout> | undefined
 	// Omni arc visibility: target frame index and [start, end] frame range
 	#omniIndex = 0
@@ -47,7 +42,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 
 	/** @internal */
 	_onMount() {
-		const { marker, image, forceHidden = false, clusterCount } = this.#props
+		const { marker, image, forceHidden = false, clusterCount } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !image || !marker) {
 			return
@@ -71,10 +66,8 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		const markerSettings = image.$settings._markers ?? {}
 		const data = marker.data ?? {}
 		const noTitles =
-			Boolean(markerSettings.noTitles) ||
-			(!markerSettings.showTitles && marker.data?.showTitle === false) ||
-			Boolean(image.$settings.omni?.sideLabels)
-		const noToolTips = /[?&]micrioNoTooltips/.test(location.search) || Boolean(image.$settings.omni?.sideLabels)
+			Boolean(markerSettings.noTitles) || (!markerSettings.showTitles && marker.data?.showTitle === false)
+		const noToolTips = /[?&]micrioNoTooltips/.test(location.search)
 
 		// --- Auto-start tour integration (_markers.autoStartTour) ---
 
@@ -209,11 +202,23 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		}
 
 		const scales = Boolean(marker.data?.scales) || Boolean(image.$settings.markersScale)
+		let lastMat = ''
+		let lastX = Number.NaN
+		let lastY = Number.NaN
+		let lastScale = Number.NaN
+		let lastBehind: boolean | undefined
+		let lastMat3d: boolean | undefined
 		const moved = () => {
 			if (image._is360 && scales) {
-				this.#matrix = image.camera.getMatrix(marker.x, marker.y, 1, 1, 0, 0, 0).join(',')
-				this.style.setProperty('--mat', `matrix3d(${this.#matrix})`)
-				this.classList.add('mat3d')
+				const mat = image.camera.getMatrix(marker.x, marker.y, 1, 1, 0, 0, 0).join(',')
+				if (mat !== lastMat) {
+					lastMat = mat
+					this.style.setProperty('--mat', `matrix3d(${mat})`)
+				}
+				if (lastMat3d !== true) {
+					lastMat3d = true
+					this.classList.add('mat3d')
+				}
 			} else {
 				const xy = image.camera._getXYDirect(marker.x, marker.y, {
 					radius: marker.radius,
@@ -230,13 +235,26 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 						this.#behindCam = this.#w < 0
 					}
 				}
-				this.style.setProperty('--x', `${this.#x}px`)
-				this.style.setProperty('--y', `${this.#y}px`)
-				if (scales) {
+				if (this.#x !== lastX) {
+					lastX = this.#x
+					this.style.setProperty('--x', `${this.#x}px`)
+				}
+				if (this.#y !== lastY) {
+					lastY = this.#y
+					this.style.setProperty('--y', `${this.#y}px`)
+				}
+				if (scales && this.#scaleVal !== lastScale) {
+					lastScale = this.#scaleVal
 					this.style.setProperty('--scale', `${this.#scaleVal}`)
 				}
-				this.classList.remove('mat3d')
-				this.classList.toggle('behind', this.#behindCam)
+				if (lastMat3d !== false) {
+					lastMat3d = false
+					this.classList.remove('mat3d')
+				}
+				if (lastBehind !== this.#behindCam) {
+					lastBehind = this.#behindCam
+					this.classList.toggle('behind', this.#behindCam)
+				}
 			}
 		}
 
@@ -596,8 +614,10 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		 */
 		const clearForLink = () => {
 			// Keep the popup and the camera: the popup is what the linked image shows, and the
-			// tour/camera hand-off continues on the image being opened.
+			// tour/camera hand-off continues on the image being opened. Clear `_openedView` first
+			// so `zoomOutAfterClose` does not fly the outgoing image back out while it crossfades.
 			close(true, true)
+			image._openedView = undefined
 			image.state.marker.set(undefined)
 		}
 
@@ -775,11 +795,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 			this._watchLater(micrio._lang, applyLabel)
 		}
 
-		// Initial position
-		if (!marker.noMarker) {
-			moved()
-		}
-
+		// `image.state.view.subscribe` above already called `moved()` synchronously on mount.
 		this._addCleanup(attachMarkerEditorBridge(this, marker, micrio, moved))
 
 		// Marker tags as classes
@@ -791,14 +807,9 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<MarkerProps>) {
-		Object.assign(this.#props, props)
-	}
-
-	/** @internal */
 	_onDestroy() {
 		clearTimeout(this.#fto)
 	}
 }
 
-customElements.define(MicrioMarker.tag, MicrioMarker)
+customElements.define('micrio-marker', MicrioMarker)

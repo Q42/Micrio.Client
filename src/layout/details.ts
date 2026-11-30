@@ -37,10 +37,6 @@ function legacyDetails(data: Models.ImageData.ImageData): Models.ImageData.Image
 
 /** Custom element displaying image details (title, description, copyright, source link) */
 class MicrioDetails extends MicrioElement<DetailsProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-details'
-
-	#props: Partial<DetailsProps> = {}
 	#detailsEl!: HTMLDetailsElement
 
 	/** @internal */
@@ -59,28 +55,16 @@ class MicrioDetails extends MicrioElement<DetailsProps> {
 
 		// The shown metadata is language-dependent, so re-render on a UI language change
 		this._watchLater(micrio._lang, () => {
-			this.#render()
+			this._render()
 		})
-
-		this.#render()
 	}
 
 	/** @internal */
-	_setProps(props: Partial<DetailsProps>) {
-		if (props.info !== undefined) {
-			this.#props.info = props.info
+	protected _render() {
+		if (this.#detailsEl === undefined) {
+			return
 		}
-		if (props.data !== undefined) {
-			this.#props.data = props.data
-		}
-		if (this.isConnected) {
-			this.#render()
-		}
-	}
-
-	#render() {
-		const { info } = this.#props
-		const { data } = this.#props
+		const { info, data } = this._props
 		const micrio = this._getMicrio()
 		const $_lang = micrio ? get(micrio._lang) : undefined
 		const $current = micrio ? get(micrio.current) : undefined
@@ -126,4 +110,4 @@ class MicrioDetails extends MicrioElement<DetailsProps> {
 	}
 }
 
-customElements.define(MicrioDetails.tag, MicrioDetails)
+customElements.define('micrio-details', MicrioDetails)

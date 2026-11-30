@@ -17,6 +17,7 @@ const LEFT_RIGHT_SIDE_VERTICES = GRID_ROWS * 2
 const SIDE_VERTEX_COUNT = TOP_BOTTOM_SIDE_VERTICES * 2 + LEFT_RIGHT_SIDE_VERTICES * 2
 const TOTAL_VERTEX_COUNT = FACE_VERTEX_COUNT * 2 + SIDE_VERTEX_COUNT
 
+/** @internal */
 export class CoverMesh extends PaperMesh {
 	readonly _coverThickness: number
 	readonly _coverScale: number
@@ -314,7 +315,9 @@ export class CoverMesh extends PaperMesh {
 		}
 	}
 
+	#coverNormals: Float32Array = new Float32Array(TOTAL_VERTEX_COUNT * 3)
+
 	_computeNormals(): Float32Array {
-		return computeVertexNormals(this._positions, this._triangles, TOTAL_VERTEX_COUNT)
+		return computeVertexNormals(this._positions, this._triangles, TOTAL_VERTEX_COUNT, this.#coverNormals)
 	}
 }

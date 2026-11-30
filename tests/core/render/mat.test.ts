@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Mat4, Vec4 } from '$render/mat'
+import { lookAtMat4 } from '$book/core/orbit-camera'
 
 /** Compares two matrices element-wise, tolerating Float32 precision. */
 function expectMatClose(actual: Float32Array, expected: number[], precision = 5) {
@@ -114,22 +115,22 @@ describe('Mat4 projections', () => {
 		expect(m.arr[15]).toBe(1)
 	})
 
-	it('_lookAt produces a rigid orthonormal view matrix', () => {
+	it('lookAtMat4 produces a rigid orthonormal view matrix', () => {
 		const m = new Mat4()
-		m._lookAt(0, 0, 5, 0, 0, 0, 0, 1, 0)
+		lookAtMat4(m, 0, 0, 5, 0, 0, 0, 0, 1, 0)
 		// Looking down -Z from +5, with +Y up: identity rotation, translated -5 in Z
 		expectMatClose(m.arr, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1])
 	})
 
-	it('_lookAt survives degenerate input (eye == target)', () => {
+	it('lookAtMat4 survives degenerate input (eye == target)', () => {
 		const m = new Mat4()
-		m._lookAt(1, 1, 1, 1, 1, 1, 0, 1, 0)
+		lookAtMat4(m, 1, 1, 1, 1, 1, 1, 0, 1, 0)
 		expect([...m.arr].every(Number.isFinite)).toBe(true)
 	})
 
-	it('_lookAt survives an up vector parallel to the view direction', () => {
+	it('lookAtMat4 survives an up vector parallel to the view direction', () => {
 		const m = new Mat4()
-		m._lookAt(0, 0, 0, 0, 5, 0, 0, 1, 0)
+		lookAtMat4(m, 0, 0, 0, 0, 5, 0, 0, 1, 0)
 		expect([...m.arr].every(Number.isFinite)).toBe(true)
 	})
 })

@@ -28,7 +28,7 @@ class Archive {
 	/** Map of file paths to [archiveId, byteOffset, byteLength] for fast file lookup. */
 	db = new Map<string, [string, number, number]>()
 	/** Map storing image ID → full db key for quick lookup by `getImageById`. */
-	private imageKeys = new Map<string, string>()
+	#imageKeys = new Map<string, string>()
 	/** Archive ids whose entries are already in `db`, so a re-load does not re-parse them. */
 	#indexed = new Set<string>()
 
@@ -58,8 +58,10 @@ class Archive {
 			xhr.addEventListener('progress', (e) => {
 				if (!size) {
 					size = Number(xhr.getResponseHeader('Content-Length'))
-				} // Get total size once headers are available
-				p?.(Math.min(1, e.loaded / size)) // Report progress (clamped 0-1)
+				}
+				if (size > 0) {
+					p?.(Math.min(1, e.loaded / size))
+				}
 			})
 			// Load handler
 			xhr.addEventListener('load', () => {
@@ -117,8 +119,8 @@ class Archive {
 				if (slashIdx > 0) {
 					const imageId = cleanName.substring(0, slashIdx)
 					// Only set if not already present (first match wins)
-					if (!this.imageKeys.has(imageId)) {
-						this.imageKeys.set(imageId, key)
+					if (!this.#imageKeys.has(imageId)) {
+						this.#imageKeys.set(imageId, key)
 					}
 				}
 			} else if (h.size === 0 && !h.name) {
@@ -156,38 +158,20 @@ class Archive {
 	 * @returns A Promise resolving to the parsed JSON object.
 	 * @throws If the file or its archive is not found.
 	 */
-	get = <T>(u: string): Promise<T> =>
-		new Promise((ok, err) => {
-			const i = this.db.get(u) // Look up file index [archiveId, offset, size]
-			const data = i && this.#data.get(i[0])
-			if (!i || !data) {
-				err(new Error(`Could not get blob: ${u}`))
-				return
-			} // Throw error if not found
-			const fr = new FileReader()
-			fr.addEventListener('load', () => {
-				const { result } = fr
-				if (typeof result !== 'string') {
-					err(new Error(`Could not read blob: ${u}`))
-					return
-				}
-				// A throwing `JSON.parse` inside this listener is an uncaught window error, and the
-				// promise would stay pending forever — the caller awaiting it (the gallery index)
-				// would simply never run.
-				try {
-					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- archived JSON has no runtime schema; the caller declares `T`
-					ok(JSON.parse(result) as T)
-				} catch (e) {
-					err(e instanceof Error ? e : new Error(`Could not parse blob: ${u}`))
-				}
-			})
-			// A read failure (blob detached, OOM) must settle too, or the promise hangs as well
-			fr.addEventListener('error', () => {
-				err(new Error(`Could not read blob: ${u}`))
-			})
-			// Create a Blob from the specific byte range in the archive ArrayBuffer
-			fr.readAsText(new Blob([new Uint8Array(data, i[1], i[2])])) // Read Blob as text
-		})
+	get = <T>(u: string): Promise<T> => {
+		const i = this.db.get(u)
+		const data = i && this.#data.get(i[0])
+		if (!i || !data) {
+			return Promise.reject(new Error(`Could not get blob: ${u}`))
+		}
+		try {
+			const text = headerDecoder.decode(new Uint8Array(data, i[1], i[2]))
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- archived JSON has no runtime schema; the caller declares `T`
+			return Promise.resolve(JSON.parse(text) as T)
+		} catch (e) {
+			return Promise.reject(e instanceof Error ? e : new Error(`Could not parse blob: ${u}`))
+		}
+	}
 
 	/**
 	 * Retrieves an image file from a loaded archive as a TextureBitmap (ImageBitmap or HTMLImageElement).
@@ -215,7 +199,7 @@ class Archive {
 	 * @throws If no matching image is found in the archive.
 	 */
 	_getImageById = async (imageId: string): Promise<TextureBitmap> => {
-		const fullPath = this.imageKeys.get(imageId)
+		const fullPath = this.#imageKeys.get(imageId)
 		if (!fullPath) {
 			throw new Error(`No image found in archive for ID: ${imageId}`)
 		}

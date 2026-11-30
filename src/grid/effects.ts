@@ -3,6 +3,7 @@ import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import { get } from '$core/store'
 import { sleep } from '$utils/dom'
+import { isRecord } from '$utils/object'
 import { switchToGrid } from './action-handlers'
 
 type GridEffect = Models.Grid.GridEffect
@@ -10,10 +11,6 @@ type GridEffectStep = Models.Grid.GridEffectStep
 type GridEntry = Models.Grid.GridEntry
 type GridImage = Models.Grid.GridImage
 type RunEffectOptions = Models.Grid.RunEffectOptions
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null
-}
 
 /** Type guard for a valid {@link Models.Grid.GridEffect} object. @internal */
 export function isGridEffect(value: unknown): value is GridEffect {

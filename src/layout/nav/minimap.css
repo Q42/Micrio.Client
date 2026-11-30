@@ -10,8 +10,6 @@ micrio-minimap canvas {
 	background-size: 100%;
 	transition: opacity 0.2s ease;
 	cursor: grab;
-	-ms-content-zooming: none;
-	-ms-touch-action: none;
 	touch-action: none;
 	border-radius: var(--micrio-border-radius);
 }

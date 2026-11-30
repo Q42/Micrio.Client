@@ -15,9 +15,6 @@ import './swipe-gallery.css'
 
 /** Custom element that renders a swipe gallery from asset data with captions. */
 class MicrioSwipeGallery extends MicrioElement<MicrioGalleryProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-swipe-gallery'
-
 	#props: MicrioGalleryProps = { gallery: [], lang: '' }
 
 	_setProps(props: Partial<MicrioGalleryProps>) {
@@ -91,4 +88,4 @@ class MicrioSwipeGallery extends MicrioElement<MicrioGalleryProps> {
 	}
 }
 
-customElements.define(MicrioSwipeGallery.tag, MicrioSwipeGallery)
+customElements.define('micrio-swipe-gallery', MicrioSwipeGallery)

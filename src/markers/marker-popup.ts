@@ -28,9 +28,6 @@ import './marker-popup.css'
 
 /** Custom element rendering a marker's popup overlay with close, minimize, and tour navigation controls. */
 class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-marker-popup'
-
 	#props: Partial<MarkerPopupProps> = {}
 	#machine: Machine<MarkerPopupState, MarkerPopupEvent> = createMachine({
 		initial: markerPopupInitial,
@@ -375,4 +372,4 @@ class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
 	}
 }
 
-customElements.define(MicrioMarkerPopup.tag, MicrioMarkerPopup)
+customElements.define('micrio-marker-popup', MicrioMarkerPopup)

@@ -7,6 +7,7 @@ import { MicrioError } from '$core/error'
 import { DataLoader } from '$utils/dataLoader'
 import { archive } from '$utils/archive'
 import { createElement } from '$utils/dom'
+import { isRecord } from '$utils/object'
 import { BASEPATH, BASEPATH_V5 } from '$core/globals'
 import { Grid } from '$grid/grid'
 import { computePageLayout } from '$book/core/layout'
@@ -66,28 +67,14 @@ function spreadFollowerArea(
 	return [1, (1 - rH) / 2, rW, rH]
 }
 
-/** Compare two optional archive metadata strings, inverting for descending sorts. */
-function compareStrings(a: string | undefined, b: string | undefined, invert: boolean): number {
+/** Compare two optional archive metadata values (strings or numbers), inverting for descending sorts. */
+function compareOptional<T extends string | number>(a: T | undefined, b: T | undefined, invert: boolean): number {
+	// Not `!a`: `0` and `''` are legitimate values.
 	if (a === undefined || b === undefined || a === b) {
 		return 0
 	}
 	const less = a < b ? -1 : 1
 	return invert ? -less : less
-}
-
-/** Compare two optional archive metadata numbers, inverting for descending sorts. */
-function compareNumbers(a: number | undefined, b: number | undefined, invert: boolean): number {
-	// Not `!a`: `0` is a legitimate value (and falsy), and made it sort equal to everything.
-	if (a === undefined || b === undefined || a === b) {
-		return 0
-	}
-	const less = a < b ? -1 : 1
-	return invert ? -less : less
-}
-
-/** True for non-null objects; the starting point for narrowing external JSON. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null
 }
 
 /** True for arrays, but keeps the element type `unknown` (`Array.isArray` narrows to `any[]`). */
@@ -153,6 +140,7 @@ export class Gallery {
 
 	#parent: MicrioImage | null = null
 
+	/** @internal */
 	readonly _items: Models.ImageInfo.ImageInfo[]
 
 	/** Max width for the virtual container canvas (switch/omni galleries). */
@@ -506,16 +494,16 @@ export class Gallery {
 				return () => Math.random() - 0.5
 			}
 			case 'name': {
-				return (a, b) => compareStrings(a.title, b.title, false)
+				return (a, b) => compareOptional(a.title, b.title, false)
 			}
 			case '-name': {
-				return (a, b) => compareStrings(a.title, b.title, true)
+				return (a, b) => compareOptional(a.title, b.title, true)
 			}
 			case '-created': {
-				return (a, b) => compareNumbers(a.created, b.created, true)
+				return (a, b) => compareOptional(a.created, b.created, true)
 			}
 			default: {
-				return (a, b) => compareNumbers(a.created, b.created, false)
+				return (a, b) => compareOptional(a.created, b.created, false)
 			}
 		}
 	}

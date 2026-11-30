@@ -5,12 +5,6 @@ import zlib from 'zlib'
 const version = process.env.npm_package_version
 const buildDir = './public/build/'
 
-const book3dFile = './public/micrio-book3d.js'
-const hasBook3d = fs.existsSync(book3dFile)
-if (hasBook3d) {
-	console.log(`Including optional module: ${book3dFile}`)
-}
-
 function licenseHeader() {
 	return [
 		`/* Micrio Client ${version}`,
@@ -33,7 +27,7 @@ function licenseHeader() {
  * `customElements` do not exist, so evaluating it would throw. Guarding the
  * entire bundle makes importing it there a harmless no-op.
  */
-function processBuild({ jsName, cssName, outFile, withBook3d }) {
+function processBuild({ jsName, cssName, outFile }) {
 	const jsPath = buildDir + jsName
 	const cssPath = buildDir + cssName
 
@@ -44,7 +38,7 @@ function processBuild({ jsName, cssName, outFile, withBook3d }) {
 	const escapedCss = cssContent.replace(/[$`\\]/g, '\\$&')
 
 	const bundle = `const _style=document.createElement('style');_style.className='micrio-interface';_style.textContent=\`${escapedCss}\`;document.head.insertBefore(_style,document.head.firstChild);
-${jsRaw}${withBook3d ? `\n${fs.readFileSync(book3dFile, 'utf-8')}` : ''}`
+${jsRaw}`
 
 	const jsContent = `if(typeof document!=='undefined'&&typeof customElements!=='undefined'){\n${bundle}\n}`
 	fs.writeFileSync(jsPath, jsContent)
@@ -60,14 +54,12 @@ processBuild({
 	jsName: 'micrio.prod.iife.js',
 	cssName: 'micrio.prod.css',
 	outFile: './public/dist/micrio.min.js',
-	withBook3d: hasBook3d,
 })
 
 processBuild({
 	jsName: 'micrio.prod.core.iife.js',
 	cssName: 'micrio.prod.core.css',
 	outFile: './public/dist/micrio.core.min.js',
-	withBook3d: false,
 })
 
 // Generate .d.ts

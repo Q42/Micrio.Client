@@ -231,7 +231,7 @@ export namespace State {
 					for (const fn of m._onZoom) {
 						fn(detail)
 					}
-					m.events._dispatch('zoom', { image, view })
+					m.events._dispatch('zoom', detail)
 					zW = nW
 					zH = nH // Update previous dimensions
 				}
@@ -239,7 +239,7 @@ export namespace State {
 				for (const fn of m._onMove) {
 					fn(detail)
 				}
-				m.events._dispatch('move', { image, view })
+				m.events._dispatch('move', detail)
 			})
 
 			// Subscribe to local marker store changes

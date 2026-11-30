@@ -75,20 +75,23 @@ export class PointerPinchHandler {
 		if (!(e instanceof PointerEvent) || e.pointerType !== 'touch') {
 			return
 		}
-		if (!this.#ctx._activePointers.has(e.pointerId)) {
+		const entry = this.#ctx._activePointers.get(e.pointerId)
+		if (!entry) {
 			return
 		}
-		this.#ctx._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+		entry.x = e.clientX
+		entry.y = e.clientY
 
 		if (!this.#ctx._pinching || this.#ctx._activePointers.size !== 2) {
 			return
 		}
 
-		const pointers = Array.from(this.#ctx._activePointers.values())
-		const coo = { x: pointers[0].x, y: pointers[0].y }
-		const coo2 = { x: pointers[1].x, y: pointers[1].y }
-
-		pinchMove(this.#ctx, coo, coo2)
+		const it = this.#ctx._activePointers.values()
+		const p0 = it.next().value
+		const p1 = it.next().value
+		if (p0 && p1) {
+			pinchMove(this.#ctx, p0, p1)
+		}
 	}
 
 	/**

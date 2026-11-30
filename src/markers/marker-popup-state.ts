@@ -13,7 +13,6 @@ export type MarkerPopupEvent =
 	| { type: 'popup'; open: boolean }
 	| { type: 'minimize'; minimized: boolean }
 	| { type: 'advance' }
-	| { type: 'reset-step' }
 	| { type: 'controls'; controls: MarkerPopupState['controls'] }
 	| { type: 'removed' }
 
@@ -41,9 +40,6 @@ export function reduceMarkerPopup(state: Readonly<MarkerPopupState>, event: Mark
 		}
 		case 'advance': {
 			return state.stepping ? null : { ...state, stepping: true }
-		}
-		case 'reset-step': {
-			return state.stepping ? { ...state, stepping: false } : null
 		}
 		case 'controls': {
 			return state.controls === event.controls ? null : { ...state, controls: event.controls }

@@ -141,6 +141,17 @@ class AudioPlaylist {
 // ── AudioController ──
 
 /** Manages spatial audio, playlist playback, and user interaction for Micrio images. */
+/** Converts 360° normalized `(x, y)` coordinates and radius `r` into Cartesian position + unit orientation. @internal */
+export function sphereToCartesian(x: number, y: number, r: number): [number, number, number, number, number, number] {
+	const xR = x * -Math.PI * 2
+	const yR = (y - 0.5) * -Math.PI
+	const px = Math.cos(yR) * Math.sin(xR) * r
+	const py = Math.sin(yR) * r
+	const pz = Math.cos(yR) * Math.cos(xR) * r
+	const [nx, ny, nz] = normalize3(px, py, pz)
+	return [px, py, pz, nx, ny, nz]
+}
+
 export class MicrioAudioController {
 	#micrio: HTMLMicrioElement
 	#image: MicrioImage
@@ -195,15 +206,8 @@ export class MicrioAudioController {
 
 		const moved = (x: number, y: number, z: number) => {
 			if (is360) {
-				x *= -Math.PI * 2
-				y -= 0.5
-				y *= -Math.PI
-				const r = 10 * (1 - z)
-				const _x = Math.cos(y) * Math.sin(x) * r
-				const _y = Math.sin(y) * r
-				const _z = Math.cos(y) * Math.cos(x) * r
-				setPosition(_x, _y, _z)
-				const [nx, ny, nz] = normalize3(_x, _y, _z)
+				const [px, py, pz, nx, ny, nz] = sphereToCartesian(x, y, 10 * (1 - z))
+				setPosition(px, py, pz)
 				setOrientation(nx, ny, nz)
 			} else {
 				setPosition((x - 0.5) * 2, (0.5 - y) * 2 * ar, z)
@@ -311,12 +315,14 @@ export class MicrioAudioController {
 		)
 
 		this.#cleanups.push(
-			micrio.current.subscribe((currentImage) => {
-				if (!currentImage || !_ctx) {
-					return
-				}
-				this.#rebuildAudioLocations(currentImage)
-			}),
+			micrio.current.subscribe(
+				skipFirst((currentImage) => {
+					if (!currentImage || !_ctx) {
+						return
+					}
+					this.#rebuildAudioLocations(currentImage)
+				}),
+			),
 		)
 
 		this.#cleanups.push(

@@ -21,16 +21,14 @@ export interface IdleStateOptions {
  * @internal
  */
 export class IdleState {
-	private o: Required<IdleStateOptions>
-	private to: ReturnType<typeof globalThis.setTimeout> | undefined
-	/** @internal */
-	private _enabled = true
+	#o: Required<IdleStateOptions>
+	#to: ReturnType<typeof globalThis.setTimeout> | undefined
+	#enabled = true
+	#el: HTMLElement
 
-	constructor(
-		private el: HTMLElement,
-		opts: IdleStateOptions = {},
-	) {
-		this.o = {
+	constructor(el: HTMLElement, opts: IdleStateOptions = {}) {
+		this.#el = el
+		this.#o = {
 			delay: 4000,
 			onIdle: () => {},
 			onActive: () => {},
@@ -41,16 +39,16 @@ export class IdleState {
 
 	/** Whether the element currently has the data-idle attribute. */
 	get idle(): boolean {
-		return Object.hasOwn(this.el.dataset, 'idle')
+		return Object.hasOwn(this.#el.dataset, 'idle')
 	}
 
 	/** Whether the idle state manager is enabled. */
 	get enabled(): boolean {
-		return this._enabled
+		return this.#enabled
 	}
 	/** Enables or disables the idle state manager. Disabling immediately pauses the timer. */
 	set enabled(v: boolean) {
-		this._enabled = v
+		this.#enabled = v
 		if (!v) {
 			this.pause()
 		}
@@ -58,34 +56,31 @@ export class IdleState {
 
 	/** Resets the idle timer and removes the data-idle attribute if present. */
 	activity() {
-		if (this.idle) {
-			delete this.el.dataset.idle
-			this.o.onActive()
-		}
+		this.show()
 		this.#schedule()
 	}
 
 	/** Removes the data-idle attribute and calls onActive if currently idle. */
 	show() {
 		if (this.idle) {
-			delete this.el.dataset.idle
-			this.o.onActive()
+			delete this.#el.dataset.idle
+			this.#o.onActive()
 		}
 	}
 
 	/** Sets the data-idle attribute and calls onIdle, then pauses the timer. */
 	hide() {
 		if (!this.idle) {
-			this.el.dataset.idle = ''
-			this.o.onIdle()
+			this.#el.dataset.idle = ''
+			this.#o.onIdle()
 		}
 		this.pause()
 	}
 
 	/** Pauses the idle timer without changing the current idle state. */
 	pause() {
-		clearTimeout(this.to)
-		this.to = undefined
+		clearTimeout(this.#to)
+		this.#to = undefined
 	}
 
 	/** Resumes the idle timer, scheduling the idle check after the configured delay. */
@@ -95,25 +90,24 @@ export class IdleState {
 
 	/** Clears the idle timer and cleans up. */
 	destroy() {
-		clearTimeout(this.to)
-		this.to = undefined
+		this.pause()
 	}
 
 	#schedule() {
-		clearTimeout(this.to)
-		this.to = undefined
-		if (!this._enabled) {
+		clearTimeout(this.#to)
+		this.#to = undefined
+		if (!this.#enabled) {
 			return
 		}
-		this.to = globalThis.setTimeout(() => {
-			if (!this.o.shouldIdle()) {
+		this.#to = globalThis.setTimeout(() => {
+			if (!this.#o.shouldIdle()) {
 				this.#schedule()
 				return
 			}
 			if (!this.idle) {
-				this.el.dataset.idle = ''
-				this.o.onIdle()
+				this.#el.dataset.idle = ''
+				this.#o.onIdle()
 			}
-		}, this.o.delay)
+		}, this.#o.delay)
 	}
 }

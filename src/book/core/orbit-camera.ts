@@ -1,6 +1,60 @@
 import { Vec3 } from './vec3'
 import { Mat4 } from '$render/mat'
 
+/** Writes a right-handed look-at view matrix into `out`. @internal */
+export function lookAtMat4(
+	out: Mat4,
+	eyeX: number,
+	eyeY: number,
+	eyeZ: number,
+	centerX: number,
+	centerY: number,
+	centerZ: number,
+	upX: number,
+	upY: number,
+	upZ: number,
+): void {
+	const a = out.arr
+
+	let fx = centerX - eyeX,
+		fy = centerY - eyeY,
+		fz = centerZ - eyeZ
+	const fl = Math.hypot(fx, fy, fz) || 1
+	fx /= fl
+	fy /= fl
+	fz /= fl
+
+	let sx = fy * upZ - fz * upY
+	let sy = fz * upX - fx * upZ
+	let sz = fx * upY - fy * upX
+	const sl = Math.hypot(sx, sy, sz) || 1
+	sx /= sl
+	sy /= sl
+	sz /= sl
+
+	const ux = sy * fz - sz * fy
+	const uy = sz * fx - sx * fz
+	const uz = sx * fy - sy * fx
+
+	a[0] = sx
+	a[1] = ux
+	a[2] = -fx
+	a[3] = 0
+	a[4] = sy
+	a[5] = uy
+	a[6] = -fy
+	a[7] = 0
+	a[8] = sz
+	a[9] = uz
+	a[10] = -fz
+	a[11] = 0
+	a[12] = -(sx * eyeX + sy * eyeY + sz * eyeZ)
+	a[13] = -(ux * eyeX + uy * eyeY + uz * eyeZ)
+	a[14] = fx * eyeX + fy * eyeY + fz * eyeZ
+	a[15] = 1
+}
+
+/** @internal */
 export class OrbitCamera {
 	_theta: number = Math.PI * 0.4
 	_phi: number = Math.PI * 0.25
@@ -38,6 +92,36 @@ export class OrbitCamera {
 
 	#canvasW = 1
 	#canvasH = 1
+
+	/** Reusable scratch vectors for camera orthonormal basis calculation. */
+	#basisForward = new Vec3()
+	#basisRight = new Vec3()
+	#basisUp = new Vec3()
+	#worldUp = new Vec3(0, 1, 0)
+	#projMat = new Mat4()
+	#vpMat = new Mat4()
+
+	#computeBasis(): { eye: Vec3; forward: Vec3; right: Vec3; up: Vec3 } {
+		const eye = this._getEye()
+		const forward = this.#basisForward
+		forward._set(this._target._x - eye._x, this._target._y - eye._y, this._target._z - eye._z)._normalize()
+		const right = this.#basisRight
+		right._copy(forward)._cross(this.#worldUp)._normalize()
+		const up = this.#basisUp
+		up._copy(right)._cross(forward)._normalize()
+		return { eye, forward, right, up }
+	}
+
+	/** Computes `perspective · view` using this camera's `_fov` into `out` (or an internal scratch `Mat4`). */
+	_getViewProjectionMatrix(aspect: number, out: Mat4 = this.#vpMat): Mat4 {
+		const view = this._getViewMatrix()
+		this.#projMat._perspective(this._fov, aspect, 0.1, 50)
+		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build `proj·view`
+		// by copying the view first and then multiplying by the projection.
+		out._copy(view)
+		out._multiply(this.#projMat)
+		return out
+	}
 
 	_setCanvasSize(w: number, h: number): void {
 		this.#canvasW = 0 | w
@@ -124,7 +208,7 @@ export class OrbitCamera {
 	_getViewMatrix(): Mat4 {
 		const eye = this._getEye()
 		const view = new Mat4()
-		view._lookAt(eye._x, eye._y, eye._z, this._target._x, this._target._y, this._target._z, 0, 1, 0)
+		lookAtMat4(view, eye._x, eye._y, eye._z, this._target._x, this._target._y, this._target._z, 0, 1, 0)
 		return view
 	}
 
@@ -160,13 +244,7 @@ export class OrbitCamera {
 	}
 
 	_getPickRay(screenX: number, screenY: number): { origin: Vec3; direction: Vec3 } {
-		const eye = this._getEye()
-		const target = this._target
-
-		const forward = new Vec3(target._x - eye._x, target._y - eye._y, target._z - eye._z)._normalize()
-		const worldUp = new Vec3(0, 1, 0)
-		const right = new Vec3()._copy(forward)._cross(worldUp)._normalize()
-		const up = new Vec3()._copy(right)._cross(forward)._normalize()
+		const { eye, forward, right, up } = this.#computeBasis()
 
 		const aspect = this.#canvasW / Math.max(1, this.#canvasH)
 		const halfH = Math.tan(this._fov / 2)
@@ -233,13 +311,7 @@ export class OrbitCamera {
 			deltaY = 0
 		}
 
-		const eye = this._getEye()
-		const forward = new Vec3(this._target._x - eye._x, this._target._y - eye._y, this._target._z - eye._z)._normalize()
-		const right = new Vec3()
-			._copy(forward)
-			._cross(new Vec3(0, 1, 0))
-			._normalize()
-		const up = new Vec3()._copy(right)._cross(forward)._normalize()
+		const { right, up } = this.#computeBasis()
 
 		const worldH = 2 * this._radius * Math.tan(this._fov / 2)
 		const px = worldH / this.#canvasH
@@ -247,15 +319,17 @@ export class OrbitCamera {
 		const dx = -deltaX * px
 		const dy = deltaY * px
 
-		const xzUp = new Vec3(up._x, 0, up._z)
-		const xzLen = Math.hypot(xzUp._x, xzUp._z)
+		let xzX = up._x
+		let xzZ = up._z
+		const xzLen = Math.hypot(xzX, xzZ)
 		if (xzLen > 1e-6) {
-			xzUp._x /= xzLen
-			xzUp._z /= xzLen
+			xzX /= xzLen
+			xzZ /= xzLen
 		}
 
-		this.#targetTarget._add(new Vec3(right._x * dx, right._y * dx, right._z * dx))
-		this.#targetTarget._add(new Vec3(xzUp._x * dy, 0, xzUp._z * dy))
+		this.#targetTarget._x += right._x * dx + xzX * dy
+		this.#targetTarget._y += right._y * dx
+		this.#targetTarget._z += right._z * dx + xzZ * dy
 
 		this.#clampTargetTarget()
 	}
@@ -331,13 +405,7 @@ export class OrbitCamera {
 			}
 		}
 
-		const eye = this._getEye()
-		const forward = new Vec3(this._target._x - eye._x, this._target._y - eye._y, this._target._z - eye._z)._normalize()
-		const right = new Vec3()
-			._copy(forward)
-			._cross(new Vec3(0, 1, 0))
-			._normalize()
-		const up = new Vec3()._copy(right)._cross(forward)._normalize()
+		const { right, up } = this.#computeBasis()
 
 		const worldH = 2 * this._radius * Math.tan(this._fov / 2)
 		const px = worldH / this.#canvasH
@@ -345,13 +413,11 @@ export class OrbitCamera {
 		const rightWorld = rightPx * px
 		const upWorld = upPx * px
 
-		const toTT = new Vec3(
-			this.#targetTarget._x - this._target._x,
-			this.#targetTarget._y - this._target._y,
-			this.#targetTarget._z - this._target._z,
-		)
-		const ttRight = toTT._x * right._x + toTT._y * right._y + toTT._z * right._z
-		const ttUp = toTT._x * up._x + toTT._y * up._y + toTT._z * up._z
+		const toTTx = this.#targetTarget._x - this._target._x
+		const toTTy = this.#targetTarget._y - this._target._y
+		const toTTz = this.#targetTarget._z - this._target._z
+		const ttRight = toTTx * right._x + toTTy * right._y + toTTz * right._z
+		const ttUp = toTTx * up._x + toTTy * up._y + toTTz * up._z
 
 		let dRight = 0
 		let dUp = 0

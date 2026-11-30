@@ -6,6 +6,7 @@ import type { HTMLMicrioElement } from '$core/element'
 import { get } from '$core/store'
 import { i18n } from '$core/i18n/strings'
 import { DataLoader } from '$utils/dataLoader'
+import { setVideoTourActive } from '$media/videotour'
 import '$ui/button'
 import '$media/media'
 
@@ -19,10 +20,6 @@ import './tour.css'
 
 /** Web component that displays marker-based or video tours with navigation controls. @internal */
 export class MicrioTour extends MicrioElement<TourProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-tour'
-
-	#props: Partial<TourProps> = {}
 	#currentStep = 0
 	/** The viewer, captured at mount: `_getMicrio()` is unavailable once the layout removes this element. */
 	#micrio: HTMLMicrioElement | undefined
@@ -35,7 +32,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 			return
 		}
 		this.#stopped = true
-		const { tour } = this.#props
+		const { tour } = this._props
 		if (!tour) {
 			return
 		}
@@ -49,7 +46,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 
 	/** @internal */
 	_onMount() {
-		const { tour } = this.#props
+		const { tour } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !tour) {
 			return
@@ -130,11 +127,34 @@ export class MicrioTour extends MicrioElement<TourProps> {
 			const tourControlsInPopup = Boolean(authoredMarkerSettings?.tourControlsInPopup)
 			const keepPopupsDuringTour = Boolean(authoredMarkerSettings?.keepPopupsDuringTourTransitions)
 
+			// Hold `data-video-tour-active` across step switches between video-tour steps so
+			// the outgoing popup's teardown and the incoming audio's load do not flash the
+			// regular zoom controls or drop the tour bar's fullscreen button.
+			const syncVideoTourStep = (si: Models.ImageData.MarkerTourStepInfo | undefined, deferIfUnknown = false) => {
+				if (!si) {
+					setVideoTourActive(micrio, this, false)
+					return
+				}
+				const stepMarker = resolveStepMarker(si)
+				if (stepMarker) {
+					setVideoTourActive(micrio, this, Boolean(stepMarker.videoTour))
+				} else if (si.duration > 0) {
+					setVideoTourActive(micrio, this, true)
+				} else if (!deferIfUnknown) {
+					setVideoTourActive(micrio, this, false)
+				}
+			}
+			this._addCleanup(() => {
+				setVideoTourActive(micrio, this, false)
+			})
+
 			const openStep = async (prevIdx: number, newIdx: number) => {
 				const si = newIdx >= 0 ? stepInfo.at(newIdx) : undefined
 				if (!si) {
 					return
 				}
+
+				syncVideoTourStep(si, true)
 
 				// Clear previous step's marker before navigating
 				const prevSi = prevIdx >= 0 ? stepInfo.at(prevIdx) : undefined
@@ -173,6 +193,10 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					si.micrioId && micrio.$current?.id !== si.micrioId
 						? await micrio.open(si.micrioId, { startView })
 						: micrio.$current
+				if (!this.isConnected || this.#currentStep !== newIdx) {
+					return
+				}
+				syncVideoTourStep(si, false)
 				// Don't re-set (and thereby close/re-open) a marker that is already the active one
 				const active = img && get(img.state.marker)
 				const activeId = typeof active === 'string' ? active : active?.id
@@ -286,6 +310,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					if (idx >= 0 && idx !== this.#currentStep) {
 						this.#currentStep = idx
 						mt.currentStep = idx
+						syncVideoTourStep(stepInfo.at(idx), false)
 						renderControls()
 					}
 				}),
@@ -310,6 +335,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 				// uses the viewer captured at mount.
 				this.#stopTour()
 				if (isMarkerTour) {
+					setVideoTourActive(micrio, this, false)
 					const mt = tour
 					const si = mt.stepInfo?.[this.#currentStep]
 					if (si) {
@@ -337,11 +363,6 @@ export class MicrioTour extends MicrioElement<TourProps> {
 
 	/** True once `tour-stop` has been reported for this element, so it fires exactly once. */
 	#stopped = false
-
-	/** @internal */
-	_setProps(props: Partial<TourProps>) {
-		Object.assign(this.#props, props)
-	}
 }
 
-customElements.define(MicrioTour.tag, MicrioTour)
+customElements.define('micrio-tour', MicrioTour)

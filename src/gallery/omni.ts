@@ -33,8 +33,7 @@ export class OmniUI {
 	#image: MicrioImage
 	#parent: HTMLElement
 
-	#swiperLength = 0
-	#swiperOpts: { sensitivity?: number; continuous?: boolean; coverLimit?: boolean } = {}
+	#sensitivity = 1
 
 	#startIndex: number | undefined
 	/** Rotation at the start of a drag, in degrees (seamless mode). */
@@ -74,7 +73,7 @@ export class OmniUI {
 	}
 
 	/** Preloads the base textures an animated rotation is heading towards. @internal */
-	preloadDirection(center: number, dir: 1 | -1): void {
+	_preloadDirection(center: number, dir: 1 | -1): void {
 		this.#preloadAt?.(center, dir)
 	}
 
@@ -251,14 +250,8 @@ export class OmniUI {
 			dial = el
 		}
 
-		this.#swiperLength = pagesPerLayer
-		this.#swiperOpts = { continuous: true }
-
 		this.#goto = (idx: number) => {
-			while (idx < 0) {
-				idx += pagesPerLayer
-			}
-			idx %= pagesPerLayer
+			idx = ((idx % pagesPerLayer) + pagesPerLayer) % pagesPerLayer
 			image.canvas?._setActiveImage(idx, 0)
 			image.state.omniRotation.set((idx / pagesPerLayer) * 360)
 			preload(idx)
@@ -273,7 +266,6 @@ export class OmniUI {
 
 		this.#initSwiper()
 		image.omni = this
-		preload(startIdx)
 
 		this.#cleanups.push(
 			image.state.layer.subscribe(() => {
@@ -344,28 +336,34 @@ export class OmniUI {
 					}
 				}
 
+				let activeDragCleanup: (() => void) | undefined
 				const onDown = (e: PointerEvent) => {
 					if (e.button !== 0) {
 						return
 					}
 					e.preventDefault()
 					e.stopPropagation()
+					activeDragCleanup?.()
 					handle.classList.add('dragging')
 					micrio.events.enabled.set(false)
+					const rect = micrio.getBoundingClientRect()
 					const onMove = (ev: PointerEvent) => {
-						const rect = micrio.getBoundingClientRect()
 						if (rect.width > 0) {
 							setPos((ev.clientX - rect.left) / rect.width)
 						}
 					}
 					const onUp = () => {
+						activeDragCleanup = undefined
 						handle.classList.remove('dragging')
 						micrio.events.enabled.set(true)
 						globalThis.removeEventListener('pointermove', onMove)
 						globalThis.removeEventListener('pointerup', onUp)
+						globalThis.removeEventListener('pointercancel', onUp)
 					}
+					activeDragCleanup = onUp
 					globalThis.addEventListener('pointermove', onMove)
 					globalThis.addEventListener('pointerup', onUp)
+					globalThis.addEventListener('pointercancel', onUp)
 				}
 				const onKey = (e: KeyboardEvent) => {
 					const cur = get(image.state.layerCompare)
@@ -388,6 +386,7 @@ export class OmniUI {
 				})
 				compareEl = wrap
 				compareCleanup = () => {
+					activeDragCleanup?.()
 					handle.removeEventListener('pointerdown', onDown)
 					handle.removeEventListener('keydown', onKey)
 					unsubLang()
@@ -488,14 +487,14 @@ export class OmniUI {
 				image.state.layerCompare.set(undefined)
 			}
 		}
-		syncLayerMode(omni.layerMode)
 		this.#cleanups.push(() => {
 			clearCompareUi()
 			image.state.layerCompare.set(undefined)
 		})
 
 		// The editor toggles dial & layer comparison settings on the live image, so follow
-		// the settings store rather than reading them once at setup.
+		// the settings store rather than reading them once at setup. (Subscribing fires
+		// synchronously with the initial settings, seeding `syncLayerMode` once.)
 		let shownDegrees = Boolean(omni.showDegrees)
 		this.#cleanups.push(
 			image._settings.subscribe((s) => {
@@ -562,7 +561,6 @@ export class OmniUI {
 					return d
 				})
 			}
-			printLayerMenu()
 			this.#cleanups.push(image.state.layer.subscribe(printLayerMenu))
 		}
 	}
@@ -589,9 +587,7 @@ export class OmniUI {
 	#initSwiper() {
 		const micrio = this.#micrio
 
-		if (!this.#swiperOpts.sensitivity) {
-			this.#swiperOpts.sensitivity = Number(micrio.dataset.swipeSensitivity ?? 1)
-		}
+		this.#sensitivity = Number(micrio.dataset.swipeSensitivity ?? 1)
 
 		const snap = micrio.dataset.swipeSnap
 		if (snap) {
@@ -600,20 +596,12 @@ export class OmniUI {
 
 		this.#micrio.dataset.hooked = ''
 
-		// The subscription only fires on *change*, so the flag has to be seeded from
-		// the current view too — otherwise the first single-pointer drag is inert
-		// until the camera view happens to change.
+		// Rotate while the image's full width is visible: a horizontal drag then
+		// has nothing to pan, so it turns the object, while the same drag can
+		// still pan the vertically cropped view.
 		const syncFullWidth = (v: Models.Camera.View | undefined): void => {
-			if (this.#swiperOpts.coverLimit) {
-				this.#isFullWidth = this.#image.camera.isZoomedOut()
-			} else {
-				// Rotate while the image's full width is visible: a horizontal drag then
-				// has nothing to pan, so it turns the object, while the same drag can
-				// still pan the vertically cropped view.
-				this.#isFullWidth = v ? Math.round(v[2] * 1000) / 1000 >= 1 : true
-			}
+			this.#isFullWidth = v ? Math.round(v[2] * 1000) / 1000 >= 1 : true
 		}
-		syncFullWidth(this.#image.state.$view)
 		this.#cleanups.push(this.#image.state.view.subscribe(syncFullWidth))
 
 		micrio._engine._noPinchPan = true
@@ -624,8 +612,16 @@ export class OmniUI {
 
 	#cleanSwiper() {
 		this.#micrio.canvas.element.removeEventListener('pointerdown', this.#dStart)
+		if (this.#firstTouchId !== undefined) {
+			try {
+				this.#micrio.releasePointerCapture(this.#firstTouchId)
+			} catch {}
+			this.#firstTouchId = undefined
+		}
 		this.#pointers.clear()
 		this.#removeSwipeListeners()
+		delete this.#micrio.dataset.panning
+		delete this.#micrio.dataset.hooked
 		this.#micrio._engine._noPinchPan = false
 		this.#micrio._engine._isSwipe = false
 	}
@@ -633,6 +629,7 @@ export class OmniUI {
 	#removeSwipeListeners() {
 		this.#micrio.removeEventListener('pointermove', this.#dMove)
 		this.#micrio.removeEventListener('pointerup', this.#dStop)
+		this.#micrio.removeEventListener('pointercancel', this.#dStop)
 	}
 
 	#isDragging = (): boolean =>
@@ -663,7 +660,10 @@ export class OmniUI {
 			this.#firstTouchId = e.pointerId
 			this.#micrio.addEventListener('pointermove', this.#dMove)
 			this.#micrio.addEventListener('pointerup', this.#dStop)
-			this.#micrio.setPointerCapture(e.pointerId)
+			this.#micrio.addEventListener('pointercancel', this.#dStop)
+			try {
+				this.#micrio.setPointerCapture(e.pointerId)
+			} catch {}
 		}
 	}
 
@@ -704,34 +704,17 @@ export class OmniUI {
 			return
 		}
 		const { camera } = current
-		const scale = !this.#swiperOpts.continuous
-			? 1
-			: Math.max(0.1, (camera.getXY(1, 0.5)[0] - camera.getXY(0, 0.5)[0]) / this.#micrio.offsetWidth)
+		const scale = Math.max(0.1, (camera.getXY(1, 0.5)[0] - camera.getXY(0, 0.5)[0]) / this.#micrio.offsetWidth)
 		if (this.#seamless) {
 			// Seamless: the drag moves through degrees, not frame steps.
-			const deltaDeg =
-				((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) * 360 * (this.#swiperOpts.sensitivity ?? 1)
+			const deltaDeg = ((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) * 360 * this.#sensitivity
 			this.#setRotation(this.#startRotation - deltaDeg)
 			return
 		}
 
-		const delta = Math.round(
-			((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) *
-				this.#swiperLength *
-				(this.#swiperOpts.sensitivity ?? 1),
-		)
-		let idx = this.#startIndex - delta
-
-		if (this.#swiperOpts.continuous) {
-			while (idx < 0) {
-				idx += this.#swiperLength
-			}
-			while (idx > this.#swiperLength - 1) {
-				idx -= this.#swiperLength
-			}
-		}
-
-		idx = Math.max(0, Math.min(this.#swiperLength - 1, idx))
+		const frames = this.#frames || 1
+		const delta = Math.round(((e.clientX - origin) / (this.#micrio.offsetWidth * scale)) * frames * this.#sensitivity)
+		const idx = (((this.#startIndex - delta) % frames) + frames) % frames
 
 		if (idx !== this.currentIndex) {
 			this.#goto(idx)
@@ -741,7 +724,9 @@ export class OmniUI {
 	#dStop = (e: PointerEvent): void => {
 		this.#pointers.delete(e.pointerId)
 		if (e.pointerId === this.#firstTouchId) {
-			this.#micrio.releasePointerCapture(this.#firstTouchId)
+			try {
+				this.#micrio.releasePointerCapture(this.#firstTouchId)
+			} catch {}
 			this.#firstTouchId = undefined
 			// The remaining pointers no longer have the origin this gesture measures from.
 			// End it rather than leave listeners attached to moves that are all dropped.
@@ -779,7 +764,7 @@ export class OmniUI {
 		}
 		const duration = 250,
 			started = performance.now()
-
+		let step: (eased: number) => void
 		if (this.#seamless) {
 			const target = (idx / Math.max(1, this.#frames)) * 360
 			const start = this.rotation
@@ -790,23 +775,20 @@ export class OmniUI {
 			while (delta < -180) {
 				delta += 360
 			}
-			const frame = (time: number): void => {
-				const p = Math.min(1, (time - started) / duration)
-				if (p < 1) {
-					this.#raf = frame
-					Frame.request(frame)
-				} else {
-					this.#raf = undefined
-				}
-				this.#setRotation(start + delta * easeInOut.get(p))
+			step = (eased) => {
+				this.#setRotation(start + delta * eased)
 			}
-			this.#raf = frame
-			Frame.request(frame)
-			return
+		} else {
+			const startIdx = this.currentIndex
+			const delta = startIdx - idx
+			step = (eased) => {
+				const d = startIdx - Math.round(eased * delta)
+				if (d !== this.currentIndex) {
+					this.#goto(d)
+				}
+			}
 		}
 
-		const startIdx = this.currentIndex
-		const delta = startIdx - idx
 		const frame = (time: number): void => {
 			const p = Math.min(1, (time - started) / duration)
 			if (p < 1) {
@@ -815,12 +797,8 @@ export class OmniUI {
 			} else {
 				this.#raf = undefined
 			}
-			const d = startIdx - Math.round(easeInOut.get(p) * delta)
-			if (d !== this.currentIndex) {
-				this.#goto(d)
-			}
+			step(easeInOut.get(p))
 		}
-
 		this.#raf = frame
 		Frame.request(frame)
 	}

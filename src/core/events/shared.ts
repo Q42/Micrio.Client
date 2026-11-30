@@ -2,9 +2,6 @@ import type { HTMLMicrioElement } from '$core/element'
 import type { MicrioImage } from '$core/image'
 import type { Models } from '$types/models'
 
-/** Type alias for common event types handled. @internal */
-export type AllEvents = WheelEvent | MouseEvent | TouchEvent
-
 /** Internal state variables used by the Events controller. @internal */
 export interface EventStateVars {
 	/** @internal Dragging state */

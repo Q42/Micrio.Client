@@ -105,7 +105,6 @@ micrio-marker-popup > aside > span.tour-counter {
 		width: auto;
 		right: var(--micrio-border-margin);
 		display: flex;
-		top: auto;
 		top: var(--micrio-border-margin);
 		flex-direction: column;
 		justify-content: space-between;

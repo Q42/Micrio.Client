@@ -21,9 +21,6 @@ import './waypoint.css'
 
 /** Custom element rendering a 3D spatial link waypoint between images. */
 class MicrioWaypoint extends MicrioElement<WaypointProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-waypoint'
-
 	#props: Partial<WaypointProps> = { targetId: '' }
 
 	#clicked = false
@@ -147,11 +144,12 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 			}, 150)
 		}
 
+		let lastTransform = ''
 		const onmove = () => {
 			if (this.#hidden) {
 				return
 			}
-			this.style.transform = `matrix3d(${image.camera
+			const next = `matrix3d(${image.camera
 				.getMatrix(
 					this.#coords.x,
 					this.#coords.y,
@@ -166,6 +164,10 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 					true,
 				)
 				.join(',')})`
+			if (next !== lastTransform) {
+				lastTransform = next
+				this.style.transform = next
+			}
 		}
 
 		const hide = () => {
@@ -184,8 +186,6 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 				}
 			},
 		} as Models.Spaces.WaypointInterface & { click: () => void }
-
-		onmove()
 
 		this.#viewUnsub?.()
 		this.#viewUnsub = image.state.view.subscribe(onmove)
@@ -260,4 +260,4 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 	}
 }
 
-customElements.define(MicrioWaypoint.tag, MicrioWaypoint)
+customElements.define('micrio-waypoint', MicrioWaypoint)

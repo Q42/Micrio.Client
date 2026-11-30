@@ -82,9 +82,6 @@ micrio-marker:hover {
 .show-titles micrio-marker label {
 	pointer-events: all;
 }
-micrio-marker label.static {
-	transform: translate(-50%, 4px) scale3d(calc(1/var(--scale, 1)), calc(1/var(--scale, 1)), 1);
-}
 micrio-marker.default button {
 	box-sizing: content-box;
 	background-clip: content-box;

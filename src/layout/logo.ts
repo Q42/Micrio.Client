@@ -4,9 +4,6 @@ import './logo.css'
 
 /** Custom element displaying the Micrio logo with a loading state indicator */
 class MicrioLogo extends MicrioElement {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-logo'
-
 	#a!: HTMLAnchorElement
 	#loadingTimer: ReturnType<typeof setTimeout> | undefined
 	#loading = false
@@ -65,4 +62,4 @@ class MicrioLogo extends MicrioElement {
 	}
 }
 
-customElements.define(MicrioLogo.tag, MicrioLogo)
+customElements.define('micrio-logo', MicrioLogo)

@@ -9,8 +9,7 @@ import { Frame } from '$core/frame'
 import { createMachine, type Machine } from '$core/machine'
 import { gotoInitial, reduceGoto, type GotoEvent, type GotoState } from './goto-state'
 import { PageFlipAnimator } from './animation/page-flip'
-import type { SolverSettings } from './physics/solver-sync'
-import { isSolverReady, initSolver, dispatchSolve } from './physics/solver-sync'
+import { BookSolver, type SolverSettings } from './physics/solver-sync'
 import {
 	PAGE_THICKNESS,
 	PAGE_WIDTH,
@@ -46,14 +45,14 @@ import type { Models } from '$types/models'
 import { rayIntersectMeshes } from './geometry/raycast'
 import {
 	uvToWorldPosition,
-	sampleMeshPosition,
+	computeVisibleUvBounds,
 	projectWorldToScreen,
 	type UvWorldResult,
 	type TexRegion,
 } from './geometry/uv-project'
 import { computeWeightFactor, computePageSpineY, applySpineDelta } from './animation/spine-sync'
 import { computePageLayout, computeTexRegion } from './core/layout'
-import { getPreset, getPresets } from './rendering/lighting'
+import { getPreset } from './rendering/lighting'
 import { archive } from '$utils/archive'
 import type { MicrioImage } from '$core/image'
 import type { TextureBitmap } from '$render/textures'
@@ -72,17 +71,7 @@ interface TextureContext {
 	result: UvWorldResult
 }
 
-/** Column-major 4x4 multiply: `o = a · b`. */
-function mul4(a: Float32Array, b: Float32Array): Float32Array {
-	const o = new Float32Array(16)
-	for (let c = 0; c < 4; c++) {
-		for (let r = 0; r < 4; r++) {
-			o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]
-		}
-	}
-	return o
-}
-
+/** @internal */
 export interface DrawnImage {
 	/** The micrio image id. */
 	id: string
@@ -94,6 +83,7 @@ export interface DrawnImage {
 	bounds: [number, number, number, number]
 }
 
+/** @internal */
 export interface BookViewerOptions {
 	/** The WebGL2 canvas to render into. Must be present in the document and sized by its host. */
 	_canvas: HTMLCanvasElement
@@ -120,8 +110,8 @@ export interface BookViewerOptions {
 	_iiifBaseUrl?: string
 }
 
+/** @internal */
 export class BookViewer {
-	static _getPresets = getPresets
 	readonly _ready: Promise<void>
 
 	#hardCover: boolean
@@ -135,6 +125,7 @@ export class BookViewer {
 
 	#pageCount = 0
 	#pageAspects: Float32Array = new Float32Array(0)
+	#progressScratch: Float32Array = new Float32Array(0)
 
 	/** When true, textures are rendered at their native aspect ratio within each page. */
 	#useIndividualAspects = false
@@ -143,6 +134,7 @@ export class BookViewer {
 	#backRegions: Float32Array = new Float32Array(0)
 
 	#images: Models.ImageInfo.ImageInfo[] = []
+	#imageIndexById = new Map<string, number>()
 
 	/** True once the input/window listeners are attached, so `_stop` only detaches what exists. */
 	#listenersReady = false
@@ -157,6 +149,8 @@ export class BookViewer {
 	#camera!: OrbitCamera
 	#flipAnimator!: PageFlipAnimator
 	#iiifManager: IIIFTextureManager | null = null
+	#solver = new BookSolver()
+	#initFrameTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 
 	#canvas: HTMLCanvasElement
 	#onPageChange?: (pageIdx: number) => void
@@ -489,11 +483,10 @@ export class BookViewer {
 		rotX?: number,
 		rotY?: number,
 		rotZ?: number,
-		transY?: number,
+		_transY?: number,
 		scaleX?: number,
 		scaleY?: number,
 	): { matrix: Float32Array; facing: boolean; obscured: boolean } | null {
-		void transY
 		// `width` is the element's content width in CSS pixels: `scale` is a
 		// fraction of the page width, so the object's world width is
 		// `scale·pageWidth` no matter how many CSS pixels the content has.
@@ -555,84 +548,33 @@ export class BookViewer {
 		const rx = rotX ?? 0,
 			ry = rotY ?? 0,
 			rz = rotZ ?? 0
-		const cx = Math.cos(rx),
-			sx = Math.sin(rx)
-		const cy = Math.cos(ry),
-			sy = Math.sin(ry)
-		const cz = Math.cos(rz),
-			sz = Math.sin(rz)
 		const sX = (scale * (scaleX ?? 1) * lenU) / pxW
 		const sY = (scale * (scaleY ?? 1) * lenU) / pxW
 		const sZ = (scale * lenU) / pxW
 
-		// Column-major 4x4 multiply: o = a · b.
-		const mRx = new Float32Array(16)
-		mRx[0] = 1
-		mRx[5] = cx
-		mRx[6] = sx
-		mRx[9] = -sx
-		mRx[10] = cx
-		mRx[15] = 1
-		const mRy = new Float32Array(16)
-		mRy[0] = cy
-		mRy[2] = -sy
-		mRy[5] = 1
-		mRy[8] = sy
-		mRy[10] = cy
-		mRy[15] = 1
-		const mRz = new Float32Array(16)
-		mRz[0] = cz
-		mRz[1] = sz
-		mRz[4] = -sz
-		mRz[5] = cz
-		mRz[10] = 1
-		mRz[15] = 1
-
-		const mS = new Float32Array(16)
-		mS[0] = sX
-		mS[5] = sY
-		mS[10] = sZ
-		mS[15] = 1
-
-		// Orient the object's local frame onto the page surface: X along image u,
-		// Y along image v, Z along the outward normal.
-		const mOrient = new Float32Array(16)
-		mOrient[0] = ux
-		mOrient[1] = uy
-		mOrient[2] = uz
-		mOrient[4] = vx
-		mOrient[5] = vy
-		mOrient[6] = vz
-		mOrient[8] = nx
-		mOrient[9] = ny
-		mOrient[10] = nz
-		mOrient[15] = 1
-
-		// Translate to the anchor world point.
-		const mPlace = new Float32Array(16)
-		mPlace[0] = 1
-		mPlace[5] = 1
-		mPlace[10] = 1
-		mPlace[15] = 1
-		mPlace[12] = px
-		mPlace[13] = py
-		mPlace[14] = pz
-
-		// NDC → CSS pixels (y flipped, origin at the screen center).
-		const mPx = new Float32Array(16)
-		mPx[0] = clientWidth * 0.5
-		mPx[5] = -clientHeight * 0.5
-		mPx[10] = 1
-		mPx[12] = 0
-		mPx[13] = 0
-		mPx[15] = 1
-
 		// Full chain: object scale → object rotation → surface orientation →
-		// world → clip → screen. This produces a true perspective matrix so the
-		// element renders foreshortened like it lies flat on the image.
-		const vp64 = new Float32Array(viewProj.arr)
-		const mWorld = mul4(mPlace, mul4(mOrient, mul4(mRz, mul4(mRy, mul4(mRx, mS)))))
-		const out = mul4(mPx, mul4(vp64, mWorld))
+		// world → clip → screen. Start with `mPlace · mOrient`, right-multiply
+		// Rz · Ry · Rx · S, then left-multiply by `viewProj` and NDC→CSS scale.
+		const mWorld = new Mat4(ux, uy, uz, 0, vx, vy, vz, 0, nx, ny, nz, 0, px, py, pz, 1)
+		if (rz !== 0) {
+			mWorld._rotateZ(rz)
+		}
+		if (ry !== 0) {
+			mWorld._rotateY(ry)
+		}
+		if (rx !== 0) {
+			mWorld._rotateX(rx)
+		}
+		mWorld._scale(sX, sY, sZ)
+		mWorld._multiply(viewProj)
+
+		const out = mWorld.arr
+		const halfW = clientWidth * 0.5
+		const negHalfH = -clientHeight * 0.5
+		for (let c = 0; c < 16; c += 4) {
+			out[c] *= halfW
+			out[c + 1] *= negHalfH
+		}
 
 		// Normalize by the anchor's clip-space w so its matrix column maps to
 		// exactly its screen pixel position: m[12] = screenX, m[13] = screenY
@@ -654,22 +596,28 @@ export class BookViewer {
 	// Shared texture-coordinate helpers
 	// ═══════════════════════════════════════════════════════════════
 
-	#resolveTextureContext(imageId: string, u: number, v: number): TextureContext | null {
+	#lookupImagePage(imageId: string): { pageIndex: number; side: 0 | 1 } | null {
 		if (this.#images.length === 0 || this.#meshes.length === 0) {
 			return null
 		}
-
-		const imageIndex = this.#images.findIndex((img) => img.id === imageId)
-		if (imageIndex < 0) {
+		const imageIndex = this.#imageIndexById.get(imageId)
+		if (imageIndex === undefined) {
 			return null
 		}
-
 		// Front texture of page p is images[2p], back texture is images[2p + 1].
 		const pageIndex = Math.floor(imageIndex / 2)
-		const side: 0 | 1 = imageIndex % 2 === 0 ? 0 : 1
 		if (pageIndex >= this.#meshes.length) {
 			return null
 		}
+		return { pageIndex, side: imageIndex % 2 === 0 ? 0 : 1 }
+	}
+
+	#resolveTextureContext(imageId: string, u: number, v: number): TextureContext | null {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const { pageIndex, side } = loc
 
 		const mesh = this.#meshes[pageIndex]
 		const result = uvToWorldPosition(mesh, u, v, side, this.#textureRegion(pageIndex, side))
@@ -694,30 +642,20 @@ export class BookViewer {
 		return { uMin: arr[o], vMin: arr[o + 1], fU: arr[o + 2], fV: arr[o + 3] }
 	}
 
-	#getViewProjection(): { perspective: Mat4; viewProj: Mat4; clientWidth: number; clientHeight: number } | null {
+	#getViewProjection(): { viewProj: Mat4; clientWidth: number; clientHeight: number } | null {
 		const canvas = this.#renderer._getCanvas()
-		const { clientWidth } = canvas
-		const { clientHeight } = canvas
+		const { clientWidth, clientHeight } = canvas
 		if (clientWidth <= 0 || clientHeight <= 0) {
 			return null
 		}
 
-		const view = this.#camera._getViewMatrix()
 		const aspect = canvas.width / Math.max(1, canvas.height)
-		const perspective = new Mat4()
-		perspective._perspective(Math.PI * 0.25, aspect, 0.1, 50)
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build
-		// `perspective·view` by copying the view first, then multiplying by proj.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(perspective)
-
-		return { perspective, viewProj, clientWidth, clientHeight }
+		const viewProj = this.#camera._getViewProjectionMatrix(aspect)
+		return { viewProj, clientWidth, clientHeight }
 	}
 
 	#projectTextureToScreen(point: Vec3): {
 		screen: { x: number; y: number }
-		perspective: Mat4
 		viewProj: Mat4
 		clientWidth: number
 		clientHeight: number
@@ -864,6 +802,10 @@ export class BookViewer {
 	 */
 	_stop(): void {
 		this.#stopped = true
+		if (this.#initFrameTimer !== undefined) {
+			clearTimeout(this.#initFrameTimer)
+			this.#initFrameTimer = undefined
+		}
 		Frame.cancel(this.#frame)
 		// A `goto()` cascade has to stop with the viewer: every pending step calls
 		// `_nextPage`/`_prevPage`, whose `#onPageChange` drives the gallery and therefore the
@@ -875,6 +817,11 @@ export class BookViewer {
 		this.#gotoMachine.send({ type: 'cancel' })
 		// Resolve whoever is waiting on that cascade instead of leaving them on the 3 s fallback.
 		this.#flushGotoWaiters()
+		this.#iiifManager?._destroy()
+		this.#iiifManager = null
+		if (this.#renderer !== undefined) {
+			this.#renderer._destroy()
+		}
 		// A viewer that never got past WebGL setup has no listeners or handlers to detach.
 		if (!this.#listenersReady) {
 			return
@@ -937,6 +884,12 @@ export class BookViewer {
 		const { pageCnt, pageIdxes, totalImagePages, aspectsForInit, frontAspects, backAspects, avgAspect } =
 			computePageLayout(images)
 		this.#images = images
+		this.#imageIndexById.clear()
+		for (let i = 0; i < images.length; i++) {
+			if (!this.#imageIndexById.has(images[i].id)) {
+				this.#imageIndexById.set(images[i].id, i)
+			}
+		}
 
 		const ok = this.#initGeometry(pageCnt, aspectsForInit, options)
 		if (!ok) {
@@ -957,9 +910,12 @@ export class BookViewer {
 			this.#gotoInstant(pageIdx)
 		}
 
-		await initSolver(this.#meshes, this.#pageCount)
+		this.#solver._init(this.#meshes)
 
 		await this.#loadPageTextures(images)
+		if (this.#stopped) {
+			return
+		}
 
 		this.#iiifManager = new IIIFTextureManager(this.#renderer, options._iiifBaseUrl)
 		this.#iiifManager._onRequestFrame = () => {
@@ -969,7 +925,8 @@ export class BookViewer {
 
 		this.#onPageChange?.(this.#currentPage)
 
-		setTimeout(() => {
+		this.#initFrameTimer = globalThis.setTimeout(() => {
+			this.#initFrameTimer = undefined
 			this.#requestFrame()
 		}, 500)
 	}
@@ -1152,18 +1109,11 @@ export class BookViewer {
 	}
 
 	#screenToTexture(imageId: string, sx: number, sy: number): { x: number; y: number } | null {
-		if (this.#images.length === 0 || this.#meshes.length === 0) {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
 			return null
 		}
-		const imageIndex = this.#images.findIndex((img) => img.id === imageId)
-		if (imageIndex < 0) {
-			return null
-		}
-		const pageIndex = Math.floor(imageIndex / 2)
-		const side: 0 | 1 = imageIndex % 2 === 0 ? 0 : 1
-		if (pageIndex >= this.#meshes.length) {
-			return null
-		}
+		const { pageIndex, side } = loc
 		const { origin, direction } = this.#camera._getPickRay(sx, sy)
 		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
 		if (!hit || hit._meshIndex !== pageIndex) {
@@ -1394,57 +1344,33 @@ export class BookViewer {
 		}
 	}
 
-	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
+	#raycastPage(screenX: number, screenY: number): PageDragResult | null {
 		const canvas = this.#renderer._getCanvas()
 		const rect = canvas.getBoundingClientRect()
-		const sx = screenX - rect.left
-		const sy = screenY - rect.top
-
 		if (rect.width <= 0 || rect.height <= 0) {
 			return null
 		}
-
-		const { origin, direction } = this.#camera._getPickRay(sx, sy)
+		const { origin, direction } = this.#camera._getPickRay(screenX - rect.left, screenY - rect.top)
 		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
 		if (!hit) {
 			return null
 		}
-
 		const mesh = this.#meshes[hit._meshIndex]
-		const grabRow = 0.5 - hit._point._z / mesh._paperHeight
-		const clampedGrabRow = Math.max(0, Math.min(1, grabRow))
-
+		const grabRow = Math.max(0, Math.min(1, 0.5 - hit._point._z / mesh._paperHeight))
 		return {
 			pageIndex: hit._meshIndex,
-			grabRow: clampedGrabRow,
+			grabRow,
 			worldX: hit._point._x,
 		}
 	}
 
+	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
+		return this.#raycastPage(screenX, screenY)
+	}
+
 	#handlePageClick = (screenX: number, screenY: number): PageClickResult | null => {
-		const canvas = this.#renderer._getCanvas()
-		const rect = canvas.getBoundingClientRect()
-		const sx = screenX - rect.left
-		const sy = screenY - rect.top
-
-		if (rect.width <= 0 || rect.height <= 0) {
-			return null
-		}
-
-		const { origin, direction } = this.#camera._getPickRay(sx, sy)
-		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
-		if (!hit) {
-			return null
-		}
-
-		const mesh = this.#meshes[hit._meshIndex]
-		const grabRow = 0.5 - hit._point._z / mesh._paperHeight
-		const clampedGrabRow = Math.max(0, Math.min(1, grabRow))
-
-		return {
-			direction: hit._point._x < 0 ? 'prev' : 'next',
-			grabRow: clampedGrabRow,
-		}
+		const hit = this.#raycastPage(screenX, screenY)
+		return hit ? { direction: hit.worldX < 0 ? 'prev' : 'next', grabRow: hit.grabRow } : null
 	}
 
 	#handleZoomRaycast(sx: number, sy: number): Vec3 | null {
@@ -1519,49 +1445,15 @@ export class BookViewer {
 		vp: { viewProj: Mat4; clientWidth: number; clientHeight: number },
 		steps: number,
 	): [number, number, number, number] | null {
-		const mesh = this.#meshes[pageIndex]
-		const region = this.#textureRegion(pageIndex, side)
-		let maxU = -Infinity,
-			maxV = -Infinity,
-			minU = Infinity,
-			minV = Infinity
-		let visible = 0
-
-		for (let i = 0; i <= steps; i++) {
-			const u = i / steps
-			for (let j = 0; j <= steps; j++) {
-				const v = j / steps
-				const point = sampleMeshPosition(mesh, u, v, side, region)
-				if (!point) {
-					continue
-				}
-				const screen = projectWorldToScreen(point, vp.viewProj, vp.clientWidth, vp.clientHeight)
-				if (!screen) {
-					continue
-				}
-				if (screen.x < 0 || screen.x > vp.clientWidth || screen.y < 0 || screen.y > vp.clientHeight) {
-					continue
-				}
-				if (u < minU) {
-					minU = u
-				}
-				if (v < minV) {
-					minV = v
-				}
-				if (u > maxU) {
-					maxU = u
-				}
-				if (v > maxV) {
-					maxV = v
-				}
-				visible++
-			}
-		}
-
-		if (visible === 0) {
-			return null
-		}
-		return [minU, minV, maxU - minU, maxV - minV]
+		return computeVisibleUvBounds(
+			this.#meshes[pageIndex],
+			side,
+			this.#textureRegion(pageIndex, side),
+			vp.viewProj,
+			vp.clientWidth,
+			vp.clientHeight,
+			steps,
+		)
 	}
 
 	#frame = (time: number): void => {
@@ -1596,7 +1488,10 @@ export class BookViewer {
 			PAGE_THICKNESS,
 		)
 
-		const progress = new Float32Array(this.#pageCount)
+		if (this.#progressScratch.length !== this.#pageCount) {
+			this.#progressScratch = new Float32Array(this.#pageCount)
+		}
+		const progress = this.#progressScratch
 		for (let pi = 0; pi < this.#pageCount; pi++) {
 			progress[pi] = this.#flipAnimator._getPageProgress(pi)
 		}
@@ -1650,7 +1545,7 @@ export class BookViewer {
 		return shouldContinue
 	}
 	#syncSolverResults(): void {
-		if (!isSolverReady()) {
+		if (!this.#solver._ready) {
 			// Nothing can simulate these pages (a cover-only book has no paper mesh). Keep
 			// them while a drag/flip still needs buffers, then release the frame loop.
 			if (
@@ -1663,30 +1558,22 @@ export class BookViewer {
 			return
 		}
 
-		for (let pi = 0; pi < this.#pageCount; pi++) {
-			if (!this.#activePageSet.has(pi)) {
-				continue
-			}
-			if (this.#flipAnimator._isPageAnimating(pi) || this.#flipAnimator._isPageDragging(pi)) {
-				continue
-			}
-
+		for (const pi of this.#activePageSet) {
 			const pos = this.#meshes[pi]._positions
 			const prev = this.#prevPositions[pi]
-			let maxDelta = 0
-			for (let i = 0; i < pos.length; i++) {
-				const d = Math.abs(pos[i] - prev[i])
-				if (d > maxDelta) {
-					maxDelta = d
+			if (!this.#flipAnimator._isPageAnimating(pi) && !this.#flipAnimator._isPageDragging(pi)) {
+				let maxDelta = 0
+				for (let i = 0; i < pos.length; i++) {
+					const d = Math.abs(pos[i] - prev[i])
+					if (d > maxDelta) {
+						maxDelta = d
+					}
+				}
+				if (maxDelta < DELTA_IDLE_THRESHOLD) {
+					this.#activePageSet.delete(pi)
 				}
 			}
-			if (maxDelta < DELTA_IDLE_THRESHOLD) {
-				this.#activePageSet.delete(pi)
-			}
-		}
-
-		for (let pi = 0; pi < this.#pageCount; pi++) {
-			this.#prevPositions[pi].set(this.#meshes[pi]._positions)
+			prev.set(pos)
 		}
 	}
 
@@ -1777,7 +1664,7 @@ export class BookViewer {
 	}
 
 	#dispatchPhysics(dt: number, progress: Float32Array): void {
-		if (!isSolverReady()) {
+		if (!this.#solver._ready) {
 			return
 		}
 
@@ -1806,7 +1693,7 @@ export class BookViewer {
 		// During a goto, pages that are still turning stay lively. A page that has already
 		// landed settles on the normal damping instead of bouncing for the rest of the riffle.
 		if (!gotoActive || turningPages.length === 0) {
-			dispatchSolve(
+			this.#solver._dispatchSolve(
 				subDt,
 				activeIndices,
 				substeps,
@@ -1821,7 +1708,7 @@ export class BookViewer {
 			return
 		}
 
-		dispatchSolve(
+		this.#solver._dispatchSolve(
 			subDt,
 			turningPages,
 			substeps,
@@ -1834,7 +1721,7 @@ export class BookViewer {
 			activeIndices.length,
 		)
 		if (settledPages.length > 0) {
-			dispatchSolve(
+			this.#solver._dispatchSolve(
 				subDt,
 				settledPages,
 				substeps,
@@ -1857,17 +1744,8 @@ export class BookViewer {
 	}
 
 	#updateViewportClamp(): void {
-		const near = 0.1
-		const far = 50
 		const canvasSize = this.#renderer._getCanvasSize()
-		const proj = new Mat4()
-		proj._perspective(Math.PI * 0.25, canvasSize.width / Math.max(1, canvasSize.height), near, far)
-		const view = this.#camera._getViewMatrix()
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build
-		// `proj·view` by copying the view first, then multiplying by proj.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(proj)
+		const viewProj = this.#camera._getViewProjectionMatrix(canvasSize.width / Math.max(1, canvasSize.height))
 		const screenBounds = this.#renderer._getBoundingBoxScreenBounds(viewProj)
 		if (screenBounds) {
 			const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT

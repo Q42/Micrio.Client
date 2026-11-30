@@ -465,3 +465,34 @@ describe('markers — omni layers', () => {
 		opened.viewer.destroy()
 	})
 })
+
+describe('markers — switching', () => {
+	it('marks the layer inactive while switching without removing its markers so they can fade out', async () => {
+		const opened = await openMarkers(markerBundle({ markers: [marker('m1')] }))
+		const layer = opened.layer()
+		if (!layer) {
+			throw new Error('marker layer missing')
+		}
+
+		expect(layer.classList.contains('inactive')).toBe(false)
+		expect(opened.markerEl('m1')).not.toBeNull()
+
+		opened.viewer.el._switching.set(true)
+		expect(layer.classList.contains('inactive')).toBe(true)
+		// Unlike non-focused grid cells, switching keeps the marker elements mounted while the layer fades out.
+		expect(opened.markerEl('m1')).not.toBeNull()
+
+		opened.viewer.el._switching.set(false)
+		expect(layer.classList.contains('inactive')).toBe(false)
+
+		// Once another image becomes current, the outgoing layer stays inactive even after `_switching` clears.
+		const other = markerBundle({ markers: [marker('o1')] })
+		await opened.viewer.el.open(other.bundle)
+		expect(opened.viewer.el.$current?.id).toBe(other.id)
+		opened.viewer.el._switching.set(false)
+		expect(layer.classList.contains('inactive')).toBe(true)
+		expect(layer.querySelector(`micrio-marker[data-marker-id="${opened.mid('m1')}"]`)).not.toBeNull()
+
+		opened.viewer.destroy()
+	})
+})

@@ -12,9 +12,6 @@ function isIconName(value: unknown): value is IconName {
 
 /** Web component that renders an SVG icon by name, with support for custom HTML overrides. */
 class MicrioIconElement extends MicrioElement {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-icon'
-
 	#name: IconName = 'close'
 	#customHTML: string | undefined
 
@@ -63,4 +60,4 @@ class MicrioIconElement extends MicrioElement {
 	}
 }
 
-customElements.define(MicrioIconElement.tag, MicrioIconElement)
+customElements.define('micrio-icon', MicrioIconElement)

@@ -585,6 +585,34 @@ describe('marker links to another image', () => {
 		expect(opened.image().state.$marker).toBeUndefined()
 		opened.viewer.destroy()
 	})
+
+	it('does not zoom back out on the outgoing image when following a link marker with a view', async () => {
+		const target = markerBundle({ markers: [marker('t1')] })
+		const main = markerBundle({
+			markers: [
+				marker('m1', {
+					popupType: 'micrioLink',
+					view: [0.3, 0.3, 0.2, 0.2],
+					data: { micrioLink: { id: target.id } },
+				}),
+			],
+		})
+		mockJson(/bundle\.json/, { images: [target.bundle] })
+
+		const opened = await openMarkers(main)
+		const mainImage = opened.image()
+		const flySpy = vi.spyOn(mainImage.camera, 'flyToView').mockImplementation(() => Promise.resolve())
+
+		await opened.openMarker('m1')
+		await waitFor(() => opened.viewer.el.$current?.id === target.id, 8000, 'the linked image')
+		// Wait past `markers.ts`'s 10ms `zoomOutAfterClose` timeout to ensure no return flight fires.
+		await pollUntil(() => flySpy.mock.calls.length > 1, 100, 'unexpected return flight').catch(() => {})
+
+		expect(flySpy).toHaveBeenCalledTimes(1)
+		expect(mainImage._openedView).toBeUndefined()
+		flySpy.mockRestore()
+		opened.viewer.destroy()
+	})
 })
 
 describe('marker focus', () => {

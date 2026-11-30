@@ -14,15 +14,11 @@ import './image-embeds.css'
 
 /** Custom element that renders all embeds for a Micrio image by watching the image data for embed definitions. */
 class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-image-embeds'
-
-	#props: Partial<ImageEmbedsProps> = {}
-	#embedObjects = new Map<string, Models.ImageData.Embed>()
+	#embedObjects = new Map<string, { embed: Models.ImageData.Embed; el: HTMLElement }>()
 
 	/** @internal */
 	_onMount() {
-		const { image } = this.#props
+		const { image } = this._props
 		if (!image) {
 			return
 		}
@@ -45,13 +41,10 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 			}
 
 			// Remove embeds that were deleted
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-embed')) {
-				const key = el.dataset.embedKey
-				if (!key || !expected.has(key)) {
-					el.remove()
-					if (key) {
-						this.#embedObjects.delete(key)
-					}
+			for (const [key, entry] of this.#embedObjects) {
+				if (!expected.has(key)) {
+					entry.el.remove()
+					this.#embedObjects.delete(key)
 				}
 			}
 
@@ -59,23 +52,23 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 			for (let i = 0; i < embeds.length; i++) {
 				const embed = embeds[i]
 				const key = keys[i]
-				let el = this.querySelector<HTMLElement>(`:scope > micrio-embed[data-embed-key="${CSS.escape(key)}"]`)
-				if (el && this.#embedObjects.get(key) !== embed) {
-					el.remove()
+				let entry = this.#embedObjects.get(key)
+				if (entry && entry.embed !== embed) {
+					entry.el.remove()
 					this.#embedObjects.delete(key)
-					el = null
+					entry = undefined
 				}
-				if (!el) {
+				if (!entry) {
 					const attrs: Record<string, string> = { 'data-embed-key': key }
 					if (embed.uuid) {
 						attrs['data-uuid'] = embed.uuid
 					}
-					createElement('micrio-embed', {
+					const el = createElement('micrio-embed', {
 						attrs,
 						parent: this,
 						setProps: { embed, image },
 					})
-					this.#embedObjects.set(key, embed)
+					this.#embedObjects.set(key, { embed, el })
 				}
 			}
 
@@ -86,16 +79,9 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<ImageEmbedsProps>) {
-		if (props.image !== undefined) {
-			this.#props.image = props.image
-		}
-	}
-
-	/** @internal */
 	_onDestroy() {
 		this.#embedObjects.clear()
 	}
 }
 
-customElements.define(MicrioImageEmbeds.tag, MicrioImageEmbeds)
+customElements.define('micrio-image-embeds', MicrioImageEmbeds)

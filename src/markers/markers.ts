@@ -16,12 +16,12 @@ import './markers.css'
 
 /** Custom element that manages all markers and waypoints for a MicrioImage, including clustering and spatial links. */
 class MicrioMarkers extends MicrioElement<MarkersProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-markers'
-
-	#props: Partial<MarkersProps> = {}
 	/** The marker object each rendered marker element was built from, to detect data edits. */
 	#markerObjects = new Map<string, Models.ImageData.Marker>()
+	/** Mounted individual marker elements keyed by marker id, avoiding per-frame `querySelector`. */
+	#markerEls = new Map<string, HTMLElement>()
+	/** Mounted cluster marker elements keyed by cluster id. */
+	#clusterEls = new Map<string, HTMLElement>()
 	/** The marker object each clickable-area embed was built from. */
 	#areaObjects = new Map<string, Models.ImageData.Marker>()
 	/** Cached `[width, height]` of rendered marker labels, kept while a marker is hidden by `.overlapped`. */
@@ -31,7 +31,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 	/** @internal */
 	_onMount() {
-		const { image } = this.#props
+		const { image } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !image) {
 			return
@@ -90,17 +90,19 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			const r = image.$settings.clusterMarkerRadius ?? 24
 			const halfR = r / 2
 			const ms = image.$settings._markers
-			const showTitles = Boolean(ms?.showTitles) && !ms?.noTitles && !image.$settings.omni?.sideLabels
+			const showTitles = Boolean(ms?.showTitles) && !ms?.noTitles
 			const omni = image._isOmni ? image.$settings.omni : undefined
 
-			const markerEls = markers.map((m) =>
-				this.querySelector<HTMLElement>(`:scope > micrio-marker[data-marker-id="${CSS.escape(m.id)}"]`),
-			)
+			const markerEls = markers.map((m) => this.#markerEls.get(m.id) ?? null)
 
 			// When labels are shown by default, include their rendered box in overlap checks.
-			// Cache dimensions because `.overlapped` sets `display: none` (making offsetWidth/Height 0).
+			// Read the cache first to avoid forcing a synchronous layout reflow on every frame.
 			const labelSizes: ([number, number] | null)[] = showTitles
 				? markers.map((m, i) => {
+						const cached = this.#labelSizes.get(m.id)
+						if (cached) {
+							return cached
+						}
 						const lbl = markerEls[i]?.querySelector<HTMLElement>('label')
 						if (!lbl) {
 							return null
@@ -110,7 +112,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 							this.#labelSizes.set(m.id, size)
 							return size
 						}
-						return this.#labelSizes.get(m.id) ?? null
+						return null
 					})
 				: []
 
@@ -220,16 +222,16 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 			// Sync cluster marker elements
 			const clusterIds = new Set(clusters.map((g) => g.join(',')))
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker.cluster')) {
-				const id = el.dataset.markerId
-				if (id && !clusterIds.has(id)) {
+			for (const [id, el] of this.#clusterEls) {
+				if (!clusterIds.has(id)) {
 					el.remove()
+					this.#clusterEls.delete(id)
 				}
 			}
 			const isOmni = image._isOmni
 			for (const g of clusters) {
 				const id = g.join(',')
-				if (this.querySelector(`:scope > micrio-marker.cluster[data-marker-id="${CSS.escape(id)}"]`)) {
+				if (this.#clusterEls.has(id)) {
 					continue
 				}
 				const cx = g.reduce((s, i) => s + markers[i].x, 0) / g.length
@@ -262,7 +264,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 					const viewH = Math.max(0.1, maxY - minY)
 					view = [minX + (maxX - minX) / 2 - viewW / 2, minY + (maxY - minY) / 2 - viewH / 2, viewW, viewH]
 				}
-				createElement('micrio-marker', {
+				const clusterEl = createElement('micrio-marker', {
 					attrs: { 'data-marker-id': id },
 					setProps: {
 						marker: {
@@ -282,6 +284,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 					},
 					parent: this,
 				})
+				this.#clusterEls.set(id, clusterEl)
 			}
 		}
 
@@ -290,10 +293,11 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 		 * `clusterMarkers` is turned off while a layer is already up.
 		 */
 		const clearClusters = () => {
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker.cluster')) {
+			for (const el of this.#clusterEls.values()) {
 				el.remove()
 			}
-			for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker.overlapped')) {
+			this.#clusterEls.clear()
+			for (const el of this.#markerEls.values()) {
 				el.classList.remove('overlapped')
 			}
 		}
@@ -357,12 +361,17 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			const $visible = image.$data?.markers
 			const $focussed = focussed ? get(focussed) : undefined
 			const $gridMarkersShown = gridMarkersShown ? get(gridMarkersShown) : undefined
-			const inactive = grid && $focussed !== image && $gridMarkersShown && $gridMarkersShown.indexOf(image) < 0
+			const gridInactive = Boolean(
+				grid && $focussed !== image && $gridMarkersShown && $gridMarkersShown.indexOf(image) < 0,
+			)
+			const $switching = get(switching)
+			const current = micrio.$current?.id === image.id
+			const switchingOut = $switching || (!grid && micrio.$current !== undefined && !current)
 			const ms = image.$settings._markers ?? {}
 			const showTitles = Boolean(ms.showTitles)
 			const $_lang = get(micrio._lang)
 
-			this.classList.toggle('inactive', Boolean(inactive))
+			this.classList.toggle('inactive', gridInactive || switchingOut)
 			this.classList.toggle('show-titles', showTitles)
 
 			// A running tour hides the layer unless the tour keeps the markers (`keepMarkers`
@@ -376,7 +385,6 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				$tour !== undefined && !keepMarkers && (tourIsMarkerTour ? Boolean(ms.hideMarkersDuringTour) : true),
 			)
 
-			const $switching = get(switching)
 			const spaceRev = get(micrio._spaceRevision)
 			const forceWaypoints = spaceRev !== lastSpaceRev
 			lastSpaceRev = spaceRev
@@ -384,7 +392,6 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 			// not enough: the outgoing image's layer stays mounted until its own `_visible`
 			// entry goes, which the layout sync then acts on a frame later — and the
 			// `switching` watcher below would repaint its waypoints in that frame.
-			const current = micrio.$current?.id === image.id
 			if (!$switching && current && micrio.spaceData) {
 				const links = micrio.spaceData.links.filter((l) => l[0] === image.id || l[1] === image.id)
 				const linkIds = new Set(links.map((l) => (l[0] === image.id ? l[1] : l[0])))
@@ -422,56 +429,64 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 				)
 				const expected = new Set(filtered.map((m) => m.id))
 
-				for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker')) {
-					const id = el.dataset.markerId
-					if (!id || el.classList.contains('cluster')) {
-						continue
-					}
+				for (const [id, el] of this.#markerEls) {
 					if (!expected.has(id)) {
 						el.remove()
+						this.#markerEls.delete(id)
 						this.#markerObjects.delete(id)
 						this.#labelSizes.delete(id)
 					}
 				}
 
 				for (const m of filtered) {
-					let el = this.querySelector(`:scope > micrio-marker[data-marker-id="${CSS.escape(m.id)}"]`)
+					let el = this.#markerEls.get(m.id)
 					// New data for the same id means the mounted element is stale: removing
 					// it runs the element's own cleanup, so the fresh one subscribes again
 					if (el && this.#markerObjects.get(m.id) !== m) {
 						el.remove()
+						this.#markerEls.delete(m.id)
 						this.#markerObjects.delete(m.id)
 						this.#labelSizes.delete(m.id)
-						el = null
+						el = undefined
 					}
 					if (!el) {
-						createElement('micrio-marker', {
+						el = createElement('micrio-marker', {
 							attrs: { 'data-marker-id': m.id },
 							setProps: { marker: m, image, ...(m.noMarker ? { forceHidden: true } : {}) },
 							parent: this,
 						})
+						this.#markerEls.set(m.id, el)
 						this.#markerObjects.set(m.id, m)
 					}
 				}
 			} else {
-				for (const el of this.querySelectorAll<HTMLElement>(':scope > micrio-marker')) {
+				for (const el of this.#markerEls.values()) {
 					el.remove()
 				}
+				this.#markerEls.clear()
 				this.#markerObjects.clear()
 				this.#labelSizes.clear()
 			}
 
-			if (inactive) {
-				for (const el of this.querySelectorAll(':scope > micrio-marker, :scope > micrio-waypoint')) {
+			if (gridInactive) {
+				for (const el of this.#markerEls.values()) {
 					el.remove()
 				}
+				for (const el of this.#clusterEls.values()) {
+					el.remove()
+				}
+				for (const el of this.querySelectorAll(':scope > micrio-waypoint')) {
+					el.remove()
+				}
+				this.#markerEls.clear()
+				this.#clusterEls.clear()
 				this.#markerObjects.clear()
 				this.#labelSizes.clear()
 			}
 
-			updateClickableAreas($visible, Boolean(inactive), $_lang, activeLayer)
+			updateClickableAreas($visible, gridInactive, $_lang, activeLayer)
 
-			if (image.$settings.clusterMarkers && !inactive) {
+			if (image.$settings.clusterMarkers && !gridInactive) {
 				updateOverlapped()
 			} else {
 				clearClusters()
@@ -482,6 +497,7 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 		this._watchLater(image._settings, rebuild)
 		this._watchLater(image.state.layer, rebuild)
 		this._watchLater(switching, rebuild)
+		this._watchLater(micrio.current, rebuild)
 		this._watchLater(micrioState.tour, rebuild)
 		this._watchLater(micrio._spaceRevision, rebuild)
 		if (focussed) {
@@ -552,13 +568,6 @@ class MicrioMarkers extends MicrioElement<MarkersProps> {
 
 		rebuild()
 	}
-
-	/** @internal */
-	_setProps(props: Partial<MarkersProps>) {
-		if (props.image !== undefined) {
-			this.#props.image = props.image
-		}
-	}
 }
 
-customElements.define(MicrioMarkers.tag, MicrioMarkers)
+customElements.define('micrio-markers', MicrioMarkers)

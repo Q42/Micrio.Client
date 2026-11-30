@@ -15,9 +15,6 @@ import './minimap.css'
 
 /** Custom element rendering a draggable minimap overview of the image */
 class MicrioMinimap extends MicrioElement<MinimapProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-minimap'
-
 	#props: Partial<MinimapProps> = {}
 	#_ctx: CanvasRenderingContext2D | null = null
 	#dragViewDims: { width: number; height: number } | undefined
@@ -38,17 +35,20 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 		if (props.image !== undefined && props.image !== this.#props.image) {
 			this.#props.image = props.image
 			if (this.isConnected) {
-				this.#unsubView?.()
-				// The old setup's dStop is otherwise only reachable on disconnect, so a swap
-				// mid-drag kept driving the previous camera from the previous rect.
-				this.#stopDrag?.()
-				this.#stopDrag = undefined
-				this.#mapRect = undefined
+				this.#teardownSetup()
 				this.replaceChildren()
 				this.#_ctx = null
 				this.#setup()
 			}
 		}
+	}
+
+	#teardownSetup() {
+		this.#unsubView?.()
+		this.#unsubView = undefined
+		this.#stopDrag?.()
+		this.#stopDrag = undefined
+		this.#mapRect = undefined
 	}
 
 	#setup() {
@@ -175,13 +175,6 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 			this.#dragViewDims = undefined
 		}
 		this.#stopDrag = dStop
-		// A drag in progress when the minimap is replaced keeps driving `camera.setView` from
-		// stale rects otherwise, because only `mouseup` removed these two.
-		this._addCleanup(() => {
-			dStop()
-			this.#stopDrag = undefined
-			this.#mapRect = undefined
-		})
 
 		const canvas = createElement('canvas', {
 			props: { width, height },
@@ -224,11 +217,11 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 
 		this.#unsubView?.()
 		this.#unsubView = image.state.view.subscribe(draw)
-		this._addCleanup(this.#unsubView)
 	}
 
 	/** @internal */
 	_onDestroy() {
+		this.#teardownSetup()
 		clearTimeout(this.#to)
 		if (this.#thumbUrl) {
 			URL.revokeObjectURL(this.#thumbUrl)
@@ -237,4 +230,4 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 	}
 }
 
-customElements.define(MicrioMinimap.tag, MicrioMinimap)
+customElements.define('micrio-minimap', MicrioMinimap)

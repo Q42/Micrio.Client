@@ -86,10 +86,11 @@ describe('the marker layer', () => {
 
 		expect(layer.contains(document.elementFromPoint(point.x, point.y))).toBe(true)
 		layer.classList.add('inactive')
-		// `micrio-markers.inactive > * { pointer-events: none }` wins over the `> *` rule: the
-		// markers stay laid out and painted (the 360 branch fades the layer itself), but the
-		// point now reaches the canvas under them.
+		// `micrio-markers.inactive > * { pointer-events: none }` wins over the `> *` rule and
+		// `micrio-markers.inactive { opacity: 0 }` fades out both 2D and 3D marker layers while
+		// leaving their layout box intact; the point now reaches the canvas under them.
 		await waitForStyle(markerEl, 'pointer-events', 'none')
+		await waitForStyle(layer, 'opacity', '0')
 		expect(rendered(markerEl)).toBe(true)
 		expect(layer.contains(document.elementFromPoint(point.x, point.y))).toBe(false)
 		opened.viewer.destroy()

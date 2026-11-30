@@ -95,7 +95,7 @@ export class SwipeGallery {
 	}
 
 	/** Initialize the page canvases, their hosted page images and the strip layout. */
-	setup(startPage: number, parent: MicrioImage, engine: Engine): void {
+	_setup(startPage: number, parent: MicrioImage, engine: Engine): void {
 		engine._itemTransitionTimingFunction = getEasing('ease-out')
 
 		for (const [page, indexes] of this.#pageToImages.entries()) {
@@ -137,7 +137,7 @@ export class SwipeGallery {
 	}
 
 	/** Animate the strip to the given page. Resolves once the slide (and any zoom-out flight) has completed. */
-	animateTo(nextPage: number, fast: boolean, duration: number, currentPage: number): Promise<void> {
+	_animateTo(nextPage: number, fast: boolean, duration: number, currentPage: number): Promise<void> {
 		return new Promise<void>((resolve) => {
 			const leader = this.#pageLeader(nextPage)
 			const engine = this.#images[0]?.engine
@@ -184,8 +184,13 @@ export class SwipeGallery {
 		})
 	}
 
+	#slideTick: (() => void) | undefined
+
 	/** Resolves once none of the page canvases are mid area-transition (the strip slide finished). @internal */
 	#awaitSlide = (resolve: () => void): void => {
+		if (this.#slideTick) {
+			Frame.cancel(this.#slideTick)
+		}
 		// A superseded slide can leave an area animation that never settles; without a ceiling
 		// this waiter would keep a frame callback queued (and `_keepRendering` on) forever.
 		const deadLine = performance.now() + 5000
@@ -197,8 +202,10 @@ export class SwipeGallery {
 					return
 				}
 			}
+			this.#slideTick = undefined
 			resolve()
 		}
+		this.#slideTick = tick
 		Frame.request(tick)
 	}
 
@@ -217,7 +224,7 @@ export class SwipeGallery {
 	}
 
 	/** Start handling a pointer drag for strip-swipe navigation. */
-	handlePointerDown = (e: PointerEvent): void => {
+	_handlePointerDown = (e: PointerEvent): void => {
 		if (e.button !== 0) {
 			return
 		}
@@ -268,7 +275,9 @@ export class SwipeGallery {
 			this.#stripDragActive = true
 			this.#micrio.dataset.panning = ''
 			this.#micrio._keepRendering = true
-			this.#micrio.canvas.element.setPointerCapture(e.pointerId)
+			try {
+				this.#micrio.canvas.element.setPointerCapture(e.pointerId)
+			} catch {}
 		}
 		const dt = Math.max(1, e.timeStamp - this.#stripDragLastT)
 		this.#stripDragVelocity = (e.clientX - this.#stripDragLastX) / dt
@@ -352,7 +361,11 @@ export class SwipeGallery {
 	}
 
 	/** Clean up swipe state, remove listeners, and reset the micrio element. */
-	destroy(): void {
+	_destroy(): void {
+		if (this.#slideTick) {
+			Frame.cancel(this.#slideTick)
+			this.#slideTick = undefined
+		}
 		this.#resetDrag()
 	}
 }

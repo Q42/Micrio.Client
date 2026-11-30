@@ -5,15 +5,9 @@ import type { MicrioImage } from '$core/image'
 import type { Engine } from '$render/engine'
 
 import { Browser } from '$utils/browser'
-import { createElement, loadExternalAPI } from '$utils/dom'
+import { createElement } from '$utils/dom'
 import { get, tick } from '$core/store'
-import {
-	HLS_SCRIPT_URL,
-	HLS_PLAYER_CONFIG,
-	mediaSourceSupported,
-	cloudflareStreamUrl,
-	getHlsConstructor,
-} from './hls-adapter'
+import { attachHls, mediaSourceSupported, cloudflareStreamUrl } from './hls-adapter'
 
 /**
  * Manages the loading, playback, and WebGL integration of embedded videos
@@ -204,22 +198,16 @@ export class GLEmbedVideo {
 		if (!this.#ism3u || !mediaSourceSupported()) {
 			this._vid.src = src
 		} else {
-			loadExternalAPI('Hls', HLS_SCRIPT_URL)
-				.then(() => {
-					// The embed can be torn down while the API script loads (a closed popover, a
-					// rebuilt embed). Creating the player then would leave a live one that keeps
-					// fetching segments and that `_unmount` — already run, with `#hlsPlayer` still
-					// undefined — can never destroy. The same guard the visibility path uses.
-					if (!this.#isMounted || !this._vid) {
-						return
-					}
-					this.#hlsPlayer = new (getHlsConstructor())(HLS_PLAYER_CONFIG)
-					this.#hlsPlayer.loadSource(src) // Load HLS manifest
-					this.#hlsPlayer.attachMedia(this._vid) // Attach to video element
-				})
-				.catch((e) => {
-					console.error('[Micrio GL Embed] Failed to load HLS.js:', e)
-				})
+			attachHls(
+				this._vid,
+				src,
+				() => this.#isMounted && Boolean(this._vid),
+				(hls) => {
+					this.#hlsPlayer = hls
+				},
+			).catch((e) => {
+				console.error('[Micrio GL Embed] Failed to load HLS.js:', e)
+			})
 		}
 	}
 

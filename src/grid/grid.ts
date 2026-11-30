@@ -144,7 +144,6 @@ export class Grid extends MicrioElement<GridProps> {
 	readonly _markersShown: Writable<MicrioImage[]> = writable<MicrioImage[]>([])
 
 	#history: Models.Grid.GridHistory[] = []
-	#depth: Writable<number> = writable<number>(0)
 
 	/** @internal */
 	_aniDurationIn = 1
@@ -293,6 +292,7 @@ export class Grid extends MicrioElement<GridProps> {
 	_onDestroy() {
 		// Bump the set id so an in-flight `in-from-id` readiness gate stops polling
 		// and never starts its deferred camera animations on the torn-down grid.
+		this.#inited = false
 		this.#setId++
 		this.#effectRunId++
 		this.#markerWithCloseEffect = undefined
@@ -534,22 +534,20 @@ export class Grid extends MicrioElement<GridProps> {
 
 	#savePreviousLayout(): void {
 		const byId = new Map(this._current.map((i) => [i.id, i] as const))
-		this.#depth.set(
-			this.#history.push({
-				layout: this.#currentLayout.map((e) =>
-					!e.id || e.empty
-						? { empty: true, size: e.size }
-						: {
-								id: e.id,
-								view: byId.get(e.id)?.state.$view,
-								size: this.#cellSizes.get(e.id) ?? e.size,
-							},
-				),
-				horizontal: this.#isHorizontal,
-				columns: this.#currentColumns,
-				view: this.image.camera.getView(),
-			}),
-		)
+		this.#history.push({
+			layout: this.#currentLayout.map((e) =>
+				!e.id || e.empty
+					? { empty: true, size: e.size }
+					: {
+							id: e.id,
+							view: byId.get(e.id)?.state.$view,
+							size: this.#cellSizes.get(e.id) ?? e.size,
+						},
+			),
+			horizontal: this.#isHorizontal,
+			columns: this.#currentColumns,
+			view: this.image.camera.getView(),
+		})
 	}
 
 	/** Set the grid to display the given images, arranging them into a CSS grid.
@@ -650,7 +648,6 @@ export class Grid extends MicrioElement<GridProps> {
 			this.#removeImages(this._images.filter((i) => !imageEntries.find((n) => n.id === i.id)))
 			this.#printGrid(images, {
 				horizontal: opts.horizontal,
-				keepGrid: opts.keepGrid,
 				scale: opts.scale,
 				columns: opts.columns,
 			})
@@ -841,7 +838,6 @@ export class Grid extends MicrioElement<GridProps> {
 		images: Models.Grid.GridEntry[],
 		opts: {
 			horizontal?: boolean
-			keepGrid?: boolean
 			scale?: number
 			columns?: number
 		},
@@ -871,12 +867,8 @@ export class Grid extends MicrioElement<GridProps> {
 				tile.classList.add('grid-empty')
 				this.#emptyTiles.push(tile)
 			} else {
-				let btn = this._buttons.get(i.id)
-				if (!btn) {
-					btn = createElement('button')
-					this._buttons.set(i.id, btn)
-				}
-				tile = btn
+				tile = createElement('button')
+				this._buttons.set(i.id, tile)
 				tile.dataset.id = i.id
 				// The tiles are keyboard focus targets (`keyboard.ts` moves focus between them),
 				// so they need a name: without one every cell reads as just "button".
@@ -914,6 +906,7 @@ export class Grid extends MicrioElement<GridProps> {
 
 		this.micrio.events._dispatch('grid-layout-set', this)
 
+		this.style.transform = ''
 		const hostRect = this.micrio.getBoundingClientRect()
 		const w = this.micrio.offsetWidth || hostRect.width
 		const h = this.micrio.offsetHeight || hostRect.height
@@ -921,7 +914,6 @@ export class Grid extends MicrioElement<GridProps> {
 			this.#lastHostSize = [w, h]
 		}
 		const s = Math.max(0, Math.min(1, 1 - (opts.scale ?? 1)))
-		this.style.transform = ''
 
 		// Measure every cell first so spacing uses a single uniform pixel inset derived from
 		// one 1×1 grid unit — keeping gutters and edges identical across 1×1, 2×1, and 2×2 cells.
@@ -1000,9 +992,13 @@ export class Grid extends MicrioElement<GridProps> {
 		if (!area || !info?.width || !info?.height) {
 			return undefined
 		}
-		const hostRect = this.micrio.getBoundingClientRect()
-		const parentW = this.image.canvas?.width || this.micrio.offsetWidth || hostRect.width
-		const parentH = this.image.canvas?.height || this.micrio.offsetHeight || hostRect.height
+		let parentW = this.image.canvas?.width || this.micrio.offsetWidth
+		let parentH = this.image.canvas?.height || this.micrio.offsetHeight
+		if (!parentW || !parentH) {
+			const hostRect = this.micrio.getBoundingClientRect()
+			parentW = parentW || hostRect.width
+			parentH = parentH || hostRect.height
+		}
 		const cellW = area[2] * parentW
 		const cellH = area[3] * parentH
 		if (cellW <= 0 || cellH <= 0) {
@@ -1158,7 +1154,7 @@ export class Grid extends MicrioElement<GridProps> {
 			horizontal: state !== undefined ? state.horizontal : false,
 			columns: state?.columns,
 		}).then((i) => {
-			this.#depth.set((this.#history.length = 0))
+			this.#history.length = 0
 			this.micrio.current.set(this.image)
 			return i
 		})
@@ -1193,7 +1189,6 @@ export class Grid extends MicrioElement<GridProps> {
 			return
 		}
 
-		this.#depth.set(this.#history.length)
 		this.micrio.current.set(this.image)
 
 		const focussed = this.$focussed
@@ -1234,7 +1229,7 @@ export class Grid extends MicrioElement<GridProps> {
 
 	/** @internal */
 	_clickCell(_img?: MicrioImage | string): void {
-		const img = typeof _img === 'string' ? this._images.find((i) => i.id === _img) : _img
+		const img = typeof _img === 'string' ? this._imageMap.get(_img) : _img
 		if (this._clickable === false || !img) {
 			return
 		}
@@ -1448,7 +1443,7 @@ export class Grid extends MicrioElement<GridProps> {
 	/* @internal */
 	_getImageAt(clientX: number, clientY: number): MicrioImage | undefined {
 		const current = this.micrio.$current
-		if (current && this._images.some((i) => i === current)) {
+		if (current && this._imageMap.get(current.id) === current) {
 			return current
 		}
 		if (this._panZoom === 'grid') {

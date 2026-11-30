@@ -302,9 +302,6 @@ export class Coordinates {
 
 /** Represents the screen viewport of a TileCanvas element. @internal */
 export class Viewport {
-	/** Int32Array view for efficient JS access [width, height, left, top]. */
-	readonly arr: Int32Array = new Int32Array(4)
-
 	constructor(
 		public width = 0,
 		public height = 0,
@@ -333,21 +330,25 @@ export class Viewport {
 	 * @returns True if any property changed, false otherwise.
 	 */
 	set(w: number, h: number, l: number, t: number, r: number, s: number, p: boolean): boolean {
+		const sw = w * r
+		const sh = h * r
+		const sl = l * r
+		const st = t * r
 		if (
-			this.width === w * r &&
-			this.height === h * r &&
-			this.left === l &&
-			this.top === t &&
+			this.width === sw &&
+			this.height === sh &&
+			this.left === sl &&
+			this.top === st &&
 			this.ratio === r &&
 			this.scale === s &&
 			this._isPortrait === p
 		) {
 			return false
 		}
-		this.width = w * r
-		this.height = h * r
-		this.left = l * r
-		this.top = t * r
+		this.width = sw
+		this.height = sh
+		this.left = sl
+		this.top = st
 		this.ratio = r
 		this.scale = s
 		this._isPortrait = p

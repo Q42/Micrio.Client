@@ -16,13 +16,6 @@ micrio-error > div {
 	user-select: text;
 	line-height: 24px;
 }
-micrio-error micrio-icon > svg {
-	vertical-align: middle;
-	height: 24px;
-	width: 24px;
-	fill: var(--micrio-color);
-	margin-right: 10px;
-}
 @media (max-width: 520px) {
 	micrio-error > div {
 		box-sizing: border-box;

@@ -392,8 +392,6 @@ export namespace ImageInfo {
 		offsetX: number
 		/** Derive camera distance, FOV, vertical angle and horizontal offset automatically from embedded SOG metadata */
 		autoCamera?: boolean
-		/** Put the labels on the side of the object */
-		sideLabels?: boolean
 		/**
 		 * Which frame is 0deg rotation.
 		 * @deprecated Read nowhere in this client, and exposed by no dashboard page — a legacy

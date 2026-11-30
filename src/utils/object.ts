@@ -7,7 +7,7 @@
  * Checks whether a value is a non-null object usable as a string-keyed record.
  * @internal
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null
 }
 

@@ -475,7 +475,9 @@ export class TileCanvas {
 			this.#setCanvasVisible(true)
 		}
 
-		this._camera360._calculate3DFrustum()
+		if (this.is360) {
+			this._camera360._calculate3DFrustum()
+		}
 
 		if (this.#isReady && this._opacity !== this._targetOpacity) {
 			this.#stepOpacity()
@@ -819,13 +821,21 @@ export class TileCanvas {
 		])
 	}
 
+	/** Cached image index for O(1) consecutive tile rect lookups. */
+	#lastTileImg = 0
+
 	/** Finds the Image and Layer for a global tile index and fills the shared {@link #rect}. */
 	#findTileRect(i: number): void {
-		let img = 0
-		while (img < this.images.length - 1 && i >= this.images[img]._endOffset) {
-			img++
+		const imgs = this.images
+		let img = this.#lastTileImg
+		if (img >= imgs.length || i < imgs[img]._startOffset || i >= imgs[img]._endOffset) {
+			img = 0
+			while (img < imgs.length - 1 && i >= imgs[img]._endOffset) {
+				img++
+			}
+			this.#lastTileImg = img
 		}
-		const image = this.images[img]
+		const image = imgs[img]
 
 		let l = 0
 		while (l < image._layers.length - 1 && i >= image._layers[l]._end) {
@@ -917,51 +927,31 @@ export class TileCanvas {
 		}
 		const perLayer = this.images.length / this._omniNumLayers
 		const cmp = this._layerCompare && this._omniNumLayers > 1 ? this._layerCompare : undefined
-		if (cmp) {
-			const idxA = cmp.layerA * perLayer + idx
-			const idxB = cmp.layerB * perLayer + idx
-			const p = Math.max(0, Math.min(1, cmp.position))
+		if (cmp || (fromLayerChange && this.#layerFadeFrom !== undefined && this.#layerFadeTo !== undefined)) {
+			const idxA = (cmp ? cmp.layerA : (this.#layerFadeFrom ?? 0)) * perLayer + idx
+			const idxB = (cmp ? cmp.layerB : (this.#layerFadeTo ?? 0)) * perLayer + idx
 			const lower = Math.min(idxA, idxB)
 			const upper = Math.max(idxA, idxB)
-			// In blend mode, keep lower-index layer at full opacity and dissolve the upper layer on top
-			// so premultiplied alpha blending stays 100% opaque with zero dark dip at 50%.
-			let upperOpacity = 1
-			if (cmp.mode === 'blend') {
-				upperOpacity = idxA < idxB ? p : 1 - p
-			}
-			for (let i = 0; i < this.images.length; i++) {
-				const im = this.images[i]
-				if (i === lower) {
-					im._tOpacity = 1
-					im.opacity = 1
-				} else if (i === upper) {
-					im._tOpacity = upperOpacity
-					im.opacity = upperOpacity
-				} else {
-					im._tOpacity = 0
-					im.opacity = 0
+			let upperCur = 1
+			let upperTarget = 1
+			if (cmp) {
+				if (cmp.mode === 'blend') {
+					const p = Math.max(0, Math.min(1, cmp.position))
+					upperCur = upperTarget = idxA < idxB ? p : 1 - p
 				}
+			} else {
+				const fadingInUpper = idxB === upper
+				upperCur = fadingInUpper ? 0 : 1
+				upperTarget = fadingInUpper ? 1 : 0
 			}
-			this._activeImageIdx = idx
-			this.view._changed = true
-			this._camera2d._correctMinMax()
-			return
-		}
-
-		if (fromLayerChange && this.#layerFadeFrom !== undefined && this.#layerFadeTo !== undefined) {
-			const fromIdx = this.#layerFadeFrom * perLayer + idx
-			const toIdx = this.#layerFadeTo * perLayer + idx
-			const lower = Math.min(fromIdx, toIdx)
-			const upper = Math.max(fromIdx, toIdx)
-			const fadingInUpper = toIdx === upper
 			for (let i = 0; i < this.images.length; i++) {
 				const im = this.images[i]
 				if (i === lower) {
 					im._tOpacity = 1
 					im.opacity = 1
 				} else if (i === upper) {
-					im.opacity = fadingInUpper ? 0 : 1
-					im._tOpacity = fadingInUpper ? 1 : 0
+					im.opacity = upperCur
+					im._tOpacity = upperTarget
 				} else {
 					im._tOpacity = 0
 					im.opacity = 0
@@ -1035,17 +1025,15 @@ export class TileCanvas {
 
 	/** @internal */
 	_getScale(): number {
-		return this.is360 ? this._camera360._scale : this._camera2d._scale
+		return this.camera._scale
 	}
 	/** @internal */
 	_isZoomedIn(): boolean {
-		const c360 = this._camera360
-		return this.is360 ? c360._perspective <= c360._minPerspective : this._camera2d._isZoomedIn()
+		return this.camera._isZoomedIn()
 	}
 	/** @internal */
 	_isZoomedOut(b = false): boolean {
-		const c360 = this._camera360
-		return this.is360 ? c360._perspective >= c360._maxPerspective : this._camera2d._isZoomedOut(b)
+		return this.camera._isZoomedOut(b)
 	}
 
 	/** @internal */

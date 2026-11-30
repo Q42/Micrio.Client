@@ -10,9 +10,6 @@ import { randomUUID } from '$utils/id'
 
 /** Custom element rendering the top toolbar with navigation menus and tours */
 class MicrioToolbar extends MicrioElement {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-toolbar'
-
 	#data: Models.ImageData.ImageData | undefined
 	#dataUnsub: (() => void) | undefined
 	#settingsUnsub: (() => void) | undefined
@@ -176,19 +173,23 @@ class MicrioToolbar extends MicrioElement {
 			}
 		}
 
-		if (hasMarkerTours) {
+		const addTourMenu = <T extends { id?: string; i18n?: Record<string, { title?: string }> }>(
+			id: string,
+			title: string,
+			tours: T[],
+			onSelect: (t: T) => void,
+		) => {
 			createElement('micrio-menu', {
 				setProps: {
 					onclose: closeSheet,
 					menu: {
-						id: 'marker-tours',
-						i18n: { [$_lang]: { title: hasBothTourTypes ? $i18n._markerTours : $i18n._tours } },
-						children: markerTours.map((t) => ({
+						id,
+						i18n: { [$_lang]: { title } },
+						children: tours.map((t) => ({
 							id: t.id ?? randomUUID(),
 							i18n: { [$_lang]: { title: t.i18n?.[$_lang]?.title ?? '(Untitled)' } },
 							action: () => {
-								t.initialStep = 0
-								micrioState.tour.set(t)
+								onSelect(t)
 							},
 						})),
 					},
@@ -197,26 +198,19 @@ class MicrioToolbar extends MicrioElement {
 			})
 		}
 
+		if (hasMarkerTours) {
+			addTourMenu('marker-tours', hasBothTourTypes ? $i18n._markerTours : $i18n._tours, markerTours, (t) => {
+				t.initialStep = 0
+				micrioState.tour.set(t)
+			})
+		}
+
 		if (hasVideoTours) {
-			createElement('micrio-menu', {
-				setProps: {
-					onclose: closeSheet,
-					menu: {
-						id: 'video-tours',
-						i18n: { [$_lang]: { title: hasBothTourTypes ? $i18n._videoTours : $i18n._tours } },
-						children: videoTours.map((t) => ({
-							id: t.id ?? randomUUID(),
-							i18n: { [$_lang]: { title: t.i18n?.[$_lang]?.title ?? '(Untitled)' } },
-							action: () => {
-								if (originalId !== undefined && micrio.$current !== undefined && micrio.$current.id !== originalId) {
-									void micrio.open(originalId)
-								}
-								micrioState.tour.set(t)
-							},
-						})),
-					},
-				},
-				parent: menu,
+			addTourMenu('video-tours', hasBothTourTypes ? $i18n._videoTours : $i18n._tours, videoTours, (t) => {
+				if (originalId !== undefined && micrio.$current !== undefined && micrio.$current.id !== originalId) {
+					void micrio.open(originalId)
+				}
+				micrioState.tour.set(t)
 			})
 		}
 
@@ -247,4 +241,4 @@ class MicrioToolbar extends MicrioElement {
 	}
 }
 
-customElements.define(MicrioToolbar.tag, MicrioToolbar)
+customElements.define('micrio-toolbar', MicrioToolbar)

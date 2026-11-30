@@ -22,25 +22,8 @@ import './button.css'
 
 /** Web component for rendering icon/text buttons and links. @internal */
 export class MicrioButton extends MicrioElement<ButtonProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-button'
-
 	#rootEl!: HTMLElement
 	#prevType?: string
-
-	/** @internal */
-	protected _syncDisplay() {
-		const p = this._props
-		if (p.type !== this.#prevType) {
-			if (this.#prevType) {
-				this.classList.remove(this.#prevType)
-			}
-			if (p.type) {
-				this.classList.add(p.type)
-			}
-			this.#prevType = p.type
-		}
-	}
 
 	/** @internal */
 	protected _render() {
@@ -120,4 +103,4 @@ export class MicrioButton extends MicrioElement<ButtonProps> {
 	}
 }
 
-customElements.define(MicrioButton.tag, MicrioButton)
+customElements.define('micrio-button', MicrioButton)

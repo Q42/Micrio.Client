@@ -1,14 +1,17 @@
+/** @internal */
 export interface LightingParam {
 	key: string
 	default: number
 }
 
+/** @internal */
 export interface LightingPreset {
 	name: string
 	isAnimated: boolean
 	params: LightingParam[]
 }
 
+/** @internal */
 export interface LightingState {
 	_lightDir: [number, number, number]
 	_lightColor: [number, number, number]
@@ -124,14 +127,17 @@ const LIGHTING_PRESETS: LightingPreset[] = [
 	},
 ]
 
+/** @internal */
 export function getPresets(): LightingPreset[] {
 	return LIGHTING_PRESETS
 }
 
+/** @internal */
 export function getPreset(name: string): LightingPreset | undefined {
 	return LIGHTING_PRESETS.find((p) => p.name === name)
 }
 
+/** @internal */
 export function computeLighting(presetName: string, params: Record<string, number>, time: number): LightingState {
 	const posArr = new Float32Array(MAX_POINT_LIGHTS * 3)
 	const colArr = new Float32Array(MAX_POINT_LIGHTS * 3)

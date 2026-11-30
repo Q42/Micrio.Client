@@ -406,6 +406,25 @@ describe('VideoTourInstance teardown', () => {
 		viewer.destroy()
 	})
 
+	it('does not clear data-video-tour-active while another VideoTourInstance is still active', async () => {
+		const tourA = videoTour()
+		const tourB = videoTour()
+		const { viewer, image } = await mountWithBundle(tourA)
+		const instA = instance(image, tourA)
+		const instB = instance(image, tourB)
+
+		instA.play()
+		instB.play()
+		expect(viewer.el.dataset.videoTourActive).toBe('')
+
+		instA.destroy()
+		expect(viewer.el.dataset.videoTourActive).toBe('')
+
+		instB.destroy()
+		expect(viewer.el.dataset.videoTourActive).toBeUndefined()
+		viewer.destroy()
+	})
+
 	it('keeps its language content across a language switch, until re-read', async () => {
 		const tour = videoTour({ duration: 10, extraLangWithTimeline: true })
 		const { viewer, image } = await mountWithBundle(tour)
