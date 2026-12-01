@@ -447,8 +447,9 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 			return
 		}
 		if (el instanceof HTMLIFrameElement) {
-			el.width = String(Math.round(this.#w * this.#info.width))
-			el.height = String(Math.round(this.#h * this.#info.height))
+			el.width = String(Math.max(1, Math.round((this.#w * this.#info.width) / this.#s)))
+			el.height = String(Math.max(1, Math.round((this.#h * this.#info.height) / this.#s)))
+			el.style.setProperty('--scale', this.#is360 ? '1' : String(this.#s))
 			return
 		}
 		el.style.cssText = this.#buttonStyle
@@ -467,9 +468,10 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		if (!video) {
 			return
 		}
+		const hasH265Fallback = Boolean(video.transparent && video.hasH265 && video.src?.endsWith('.webm'))
 		const vid = createElement('video', {
 			props: {
-				src: video.src,
+				...(hasH265Fallback ? {} : { src: video.src }),
 				controls: video.controls,
 				loop: video.loop && (!video.loopAfter || video.loopAfter <= 0),
 				muted: video.muted,
@@ -477,17 +479,22 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 				crossOrigin: 'anonymous',
 				preload: 'metadata',
 			},
-			children:
-				video.transparent && video.hasH265 && video.src?.endsWith('.webm')
-					? [
-							createElement('source', {
-								props: {
-									src: video.src.replace('.webm', '.mp4'),
-									type: 'video/mp4;codecs=hvc1',
-								},
-							}),
-						]
-					: undefined,
+			children: hasH265Fallback
+				? [
+						createElement('source', {
+							props: {
+								src: video.src.replace('.webm', '.mp4'),
+								type: 'video/mp4;codecs=hvc1',
+							},
+						}),
+						createElement('source', {
+							props: {
+								src: video.src,
+								type: 'video/webm',
+							},
+						}),
+					]
+				: undefined,
 		})
 
 		this.#figureEl = createElement('figure', {

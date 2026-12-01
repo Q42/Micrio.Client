@@ -46,7 +46,7 @@ micrio-embed > :is(a, div) > * {
 	transform: translate3d(-50%, -50%, 0) scale3d(var(--scale, 1), var(--scale, 1), 1);
 	cursor: pointer;
 }
-micrio-embed > :is(a, div) > *:not(button) {
+micrio-embed > :is(a, div) > *:not(button, iframe) {
 	width: auto !important;
 }
 micrio-embed > :is(a, div) > img {
