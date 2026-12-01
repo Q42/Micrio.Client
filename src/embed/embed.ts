@@ -180,6 +180,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 			clickAction: Boolean(embed.clickAction),
 			frameSrc: Boolean(embed.frameSrc),
 			hasMarker: Boolean(marker),
+			editMode: get(this.#micrio.editMode),
 		})
 		this.#href = embed.clickAction === 'href' ? embed.clickTarget : undefined
 		this.#hrefBlankTarget = Boolean(this.#href && embed.clickTargetBlank)
@@ -559,11 +560,12 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 					// An embed may carry its own bucket/file target (other org,
 					// self-hosted, `external/…`); the parent is only the default.
 					path: embed.path ?? this.#info.tileBasePath ?? this.#info.path,
+					iiifBase: embed.iiifBase ?? this.#info.iiifBase,
 					isSingle: Boolean(embed.video) || Boolean(embed.isSingle),
 					isVideo: Boolean(embed.video),
 				},
 				{
-					_360: { rotX: this.#rotX, rotY: this.#rotY, rotZ: this.#rotZ },
+					_360: { rotX: this.#rotX, rotY: this.#rotY, rotZ: this.#rotZ, ...(this.#s !== 1 ? { scale: this.#s } : {}) },
 				},
 				embed.area,
 				{ opacity, asImage: false },
@@ -790,6 +792,10 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		if (gl !== undefined && embed !== undefined) {
 			gl.camera.setArea(embed.area)
 			gl.camera.setRotation(this.#rotX, this.#rotY, this.#rotZ)
+			if (gl._placed && this._props.image) {
+				const opacity = embed.hideWhenPaused ? 0.01 : (embed.opacity ?? 1)
+				this._props.image.engine._fadeImage(gl, opacity)
+			}
 		}
 		// Editor-driven change: apply immediately (outside the render frame).
 		this.#applyPosition()

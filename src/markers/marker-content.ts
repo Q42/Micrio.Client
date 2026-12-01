@@ -139,11 +139,14 @@ class MicrioMarkerContent extends MicrioElement<MarkerContentProps> {
 				})
 
 				const figure = createElement('figure')
+				const iiifBase = (
+					this._getMicrio()?.$current?.$info?.iiifBase ?? `https://iiif.${isDev ? 'micrio.dev' : 'micr.io'}`
+				).replace(/\/$/, '')
 				createElement('img', {
 					props: {
 						alt: getTitle(asset) ?? '',
 						src: asset.micrioId
-							? `https://iiif.${isDev ? 'micrio.dev' : 'micr.io'}/${asset.micrioId}/full/${singleImage ? `^${Math.min(asset.width, 640)},` : '^,320'}/0/default.webp`
+							? `${iiifBase}/${asset.micrioId}/full/${singleImage ? `^${Math.min(asset.width, 640)},` : '^,320'}/0/default.webp`
 							: asset.src,
 					},
 					parent: figure,

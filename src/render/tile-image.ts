@@ -470,7 +470,7 @@ export default class Image {
 			return
 		}
 
-		const vcx = mod1(c.view._centerX + c._camera360._offX)
+		const vcx = mod1(c.view._centerX)
 		const vx0 = mod1(vcx - vw / 2),
 			vx1 = mod1(vcx + vw / 2)
 		const ex0 = mod1(ecx - ew / 2),
@@ -572,7 +572,7 @@ export default class Image {
 			p = this.#vec
 		const cX = this.x0 + this._rWidth / 2,
 			cY = this.y0 + this._rHeight / 2
-		const center = this.#canvas._camera360._getVec3(cX - this.#canvas._camera360._offX, cY, true, 5)
+		const center = this.#canvas._camera360._getVec3(cX, cY, true, 5)
 
 		m._identity()
 		m._translate(center.x, center.y, center.z)

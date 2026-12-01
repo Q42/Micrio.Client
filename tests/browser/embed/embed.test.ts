@@ -310,6 +310,23 @@ describe('WebGL placement', () => {
 		expect(image.engine.render).toHaveBeenCalled()
 	})
 
+	it('inherits iiifBase from the parent image for single-archive bundle embeds', () => {
+		const image = fakeImage()
+		image.$info.iiifBase = 'http://localhost:6141/v4/iiif'
+		mountOn(image, glEmbed({ uuid: 'u-bundle' }))
+		const [info] = image.addEmbed.mock.calls[0] as [Record<string, unknown>]
+		expect(info.iiifBase).toBe('http://localhost:6141/v4/iiif')
+	})
+
+	it('keeps a clickable overlay on WebGL-only embeds in editMode', () => {
+		host.el.editMode.set(true)
+		const { el, image } = mountRaw(glEmbed({ uuid: 'u-edit' }))
+		expect(image.addEmbed).toHaveBeenCalledTimes(1)
+		const container = containerOf(el)
+		expect(container).not.toBeNull()
+		expect(container?.classList.contains('no-events')).toBe(false)
+	})
+
 	it('fades in at 0.01 when the embed hides while paused', () => {
 		const { image } = mountRaw(glEmbed({ opacity: 0.5, hideWhenPaused: true }))
 		const [, , , opts] = image.addEmbed.mock.calls[0] as [unknown, unknown, unknown, { opacity: number }]

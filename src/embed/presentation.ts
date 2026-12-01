@@ -22,6 +22,7 @@ export interface EmbedPresentationInput {
 	readonly clickAction: boolean
 	readonly frameSrc: boolean
 	readonly hasMarker: boolean
+	readonly editMode?: boolean
 }
 
 /** @internal */
@@ -31,7 +32,7 @@ export function embedPresentation(input: EmbedPresentationInput): EmbedPresentat
 		!input.imageAsHtml &&
 		((input.hasSubImage && (input.forceGL || !input.isSmall || !input.hasSrc)) ||
 			(input.hasVideo && !input.videoControls && !input.videoTransparent))
-	const html = !gl || input.clickAction
+	const html = !gl || input.clickAction || Boolean(input.editMode)
 	let mode: EmbedMode = 'html'
 	if (gl) {
 		mode = html ? 'gl+overlay' : 'gl'
@@ -39,6 +40,11 @@ export function embedPresentation(input: EmbedPresentationInput): EmbedPresentat
 	return {
 		mode,
 		rawVideo: gl && input.hasVideo,
-		noEvents: !input.clickAction && !input.frameSrc && !input.hasMarker && !(input.hasVideo && input.videoControls),
+		noEvents:
+			!input.editMode &&
+			!input.clickAction &&
+			!input.frameSrc &&
+			!input.hasMarker &&
+			!(input.hasVideo && input.videoControls),
 	}
 }
