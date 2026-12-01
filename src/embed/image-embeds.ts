@@ -12,6 +12,39 @@ export interface ImageEmbedsProps {
 }
 import './image-embeds.css'
 
+/** Returns true when two embed definitions for the same key require tearing down and remounting `<micrio-embed>`. */
+function embedNeedsRemount(a: Models.ImageData.Embed, b: Models.ImageData.Embed): boolean {
+	if (
+		a.id !== b.id ||
+		a.src !== b.src ||
+		a.micrioId !== b.micrioId ||
+		a.frameSrc !== b.frameSrc ||
+		a.clickAction !== b.clickAction ||
+		a.clickTarget !== b.clickTarget ||
+		a.clickTargetBlank !== b.clickTargetBlank ||
+		a.hideWhenPaused !== b.hideWhenPaused ||
+		Boolean(a.video) !== Boolean(b.video)
+	) {
+		return true
+	}
+	if (a.video && b.video) {
+		const hadPauseRange = Boolean(a.video.pauseWhenSmallerThan || a.video.pauseWhenLargerThan)
+		const hasPauseRange = Boolean(b.video.pauseWhenSmallerThan || b.video.pauseWhenLargerThan)
+		if (
+			a.video.src !== b.video.src ||
+			a.video.controls !== b.video.controls ||
+			a.video.transparent !== b.video.transparent ||
+			a.video.hasH265 !== b.video.hasH265 ||
+			a.video.streamId !== b.video.streamId ||
+			a.video.loopAfter !== b.video.loopAfter ||
+			hadPauseRange !== hasPauseRange
+		) {
+			return true
+		}
+	}
+	return false
+}
+
 /** Custom element that renders all embeds for a Micrio image by watching the image data for embed definitions. */
 class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 	#embedObjects = new Map<string, { embed: Models.ImageData.Embed; el: HTMLElement }>()
@@ -48,15 +81,21 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 				}
 			}
 
-			// Mount only new or changed embed references (preserves live running <video> embeds!)
+			// Update placement/style changes in-place (preserving live running <video> & WebGL embeds!),
+			// and remount only when an embed is new or its source / presentation mode changed.
 			for (let i = 0; i < embeds.length; i++) {
 				const embed = embeds[i]
 				const key = keys[i]
 				let entry = this.#embedObjects.get(key)
 				if (entry && entry.embed !== embed) {
-					entry.el.remove()
-					this.#embedObjects.delete(key)
-					entry = undefined
+					if (embedNeedsRemount(entry.embed, embed)) {
+						entry.el.remove()
+						this.#embedObjects.delete(key)
+						entry = undefined
+					} else {
+						entry.embed = embed
+						entry.el.dispatchEvent(new CustomEvent('change', { detail: embed }))
+					}
 				}
 				if (!entry) {
 					const attrs: Record<string, string> = { 'data-embed-key': key }

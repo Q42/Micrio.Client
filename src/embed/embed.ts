@@ -794,13 +794,21 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		this.#readPlacement()
 		this.#applyContentSize()
 		this.#syncMatrixBox()
+		if (this.#glVideo?._vid && embed?.video) {
+			if (typeof embed.video.muted === 'boolean') {
+				this.#glVideo._vid.muted = embed.video.muted
+			}
+			if (typeof embed.video.loop === 'boolean' && !embed.video.loopAfter) {
+				this.#glVideo._vid.loop = embed.video.loop
+			}
+		}
 		// A WebGL embed is placed through its camera, not an overlay.
 		const gl = this.#glImage
 		if (gl !== undefined && embed !== undefined) {
 			gl.camera.setArea(embed.area)
 			gl.camera.setRotation(this.#rotX, this.#rotY, this.#rotZ)
 			if (gl._placed && this._props.image) {
-				const opacity = embed.hideWhenPaused ? 0.01 : (embed.opacity ?? 1)
+				const opacity = embed.hideWhenPaused && this.#paused ? 0 : (embed.opacity ?? 1)
 				this._props.image.engine._fadeImage(gl, opacity)
 			}
 		}

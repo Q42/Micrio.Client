@@ -663,6 +663,10 @@ export class MicrioImage {
 			return
 		}
 		this.#orphanedEmbeds.add(img)
+		const eng = this.#engine._getEngImage(img)
+		if (eng) {
+			eng._doRender = false
+		}
 		img.visible.set(false)
 		this.#engine._fadeImage(img, 0)
 	}

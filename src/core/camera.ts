@@ -592,16 +592,15 @@ export class Camera {
 	 * @param opts Options for setting the area.
 	 */
 	setArea(v: Models.Camera.View, opts: { direct?: boolean; noDispatch?: boolean; noRender?: boolean } = {}): void {
-		if (!this.#canvas) {
-			return
-		}
 		this.#image.opts.area = v
 		if (this.#image.opts.isEmbed && this.#image._placed) {
-			// The parent canvas holds one engine Image per embed, so this image's own engine
-			// Image is the only correct target.
+			// The parent canvas holds one engine Image per embed (embeds do not own a #canvas),
+			// so this image's own engine Image is the direct target.
 			this.#image.engine._getEngImage(this.#image)?._setArea(v[0], v[1], v[0] + v[2], v[1] + v[3])
-		} else {
+		} else if (this.#canvas) {
 			this.#canvas._setArea(v[0], v[1], v[0] + v[2], v[1] + v[3], Boolean(opts.direct), Boolean(opts.noDispatch))
+		} else {
+			return
 		}
 		if (!opts.noRender) {
 			this.#image.engine.render()
@@ -610,7 +609,7 @@ export class Camera {
 
 	/** Sets the 3D rotation for an embedded image (used for placing embeds in 360 space). */
 	setRotation(rotX = 0, rotY = 0, rotZ = 0): void {
-		if (!this.#image.opts.isEmbed || !this.#canvas || !this.#image.engine.ready) {
+		if (!this.#image.opts.isEmbed || !this.#image.engine.ready) {
 			return
 		}
 		const engImage = this.#image.engine._getEngImage(this.#image)

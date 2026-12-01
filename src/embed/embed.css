@@ -49,7 +49,9 @@ micrio-embed > :is(a, div) > * {
 micrio-embed > :is(a, div) > *:not(button, iframe) {
 	width: auto !important;
 }
-micrio-embed > :is(a, div) > img {
+micrio-embed > :is(a, div) > img,
+micrio-embed > :is(a, div) video,
+micrio-embed > :is(a, div) > iframe {
 	max-width: none;
 }
 micrio-embed > :is(a, div) > button {
