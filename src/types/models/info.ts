@@ -1,5 +1,6 @@
 import type { Camera } from './camera'
 import type { Assets } from './assets'
+import type { Attributes } from './attributes'
 import type { Grid } from './grid'
 import type { RevisionType } from './common'
 import type { Writable } from '$core/store'
@@ -185,6 +186,8 @@ export namespace ImageInfo {
 		embedFadeDuration?: number
 		/** When being re-shown, always restart */
 		embedRestartWhenShown?: boolean
+		/** How embedded images/videos are rendered: `'auto'` (default heuristics), `'true'` (force WebGL), or `'false'` (force HTML). */
+		embedsInsideGl?: Attributes.EmbedGLMode
 		/** Don't stop drawing frames when idle */
 		keepRendering?: boolean
 		/** Skip the deepest zoom levels */

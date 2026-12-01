@@ -111,6 +111,7 @@ export const ATTRIBUTE_OPTIONS: {
 		'data-start': { f: 'gallery.startId' }, // Starting image ID for gallery
 		'data-gallery-sort': { f: 'gallery.sort' }, // Gallery sorting ('name', '-created', etc.)
 		'data-gallery-type': { f: 'gallery.type' }, // Gallery type ('swipe', 'switch', 'grid')
+		'data-embeds-inside-gl': { f: 'embedsInsideGl' }, // Embed rendering mode ('auto', 'true', 'false')
 	},
 
 	BOOLEANS: {

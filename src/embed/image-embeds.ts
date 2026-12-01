@@ -65,8 +65,7 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 			})
 		}
 
-		this._watch(image.data, (d) => {
-			const embeds = d?.embeds ?? []
+		const syncEmbeds = (embeds: Models.ImageData.Embed[], forceRemount = false) => {
 			const expected = new Set<string>()
 			const keys = embeds.map((embed, idx) => embed.uuid || `idx:${idx}`)
 			for (const k of keys) {
@@ -87,8 +86,8 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 				const embed = embeds[i]
 				const key = keys[i]
 				let entry = this.#embedObjects.get(key)
-				if (entry && entry.embed !== embed) {
-					if (embedNeedsRemount(entry.embed, embed)) {
+				if (entry && (forceRemount || entry.embed !== embed)) {
+					if (forceRemount || embedNeedsRemount(entry.embed, embed)) {
 						entry.el.remove()
 						this.#embedObjects.delete(key)
 						entry = undefined
@@ -114,6 +113,18 @@ class MicrioImageEmbeds extends MicrioElement<ImageEmbedsProps> {
 			// A rebuild that drops an embed (or empties the list) leaves its WebGL sub-image
 			// unclaimed; the children that were re-created above have re-adopted theirs.
 			image._releaseOrphans()
+		}
+
+		let lastGlMode = image.$settings.embedsInsideGl ?? 'auto'
+		this._watch(image.data, (d) => {
+			syncEmbeds(d?.embeds ?? [])
+		})
+		this._watch(image._settings, (s) => {
+			const nextMode = s?.embedsInsideGl ?? 'auto'
+			if (nextMode !== lastGlMode) {
+				lastGlMode = nextMode
+				syncEmbeds(image.$data?.embeds ?? [], true)
+			}
 		})
 	}
 

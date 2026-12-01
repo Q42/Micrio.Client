@@ -152,7 +152,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		// - 'false': force every embed to be rendered as HTML.
 		// Embeds that can't be rendered in WebGL (iframes, src-only images, videos
 		// with controls or alpha transparency) still fall back to HTML in any mode.
-		const glAttrValue = this.#micrio.dataset.embedsInsideGl
+		const glAttrValue = this.#micrio.dataset.embedsInsideGl ?? image.$settings.embedsInsideGl
 		const glMode: Models.Attributes.EmbedGLMode =
 			glAttrValue === 'true' || glAttrValue === 'false' ? glAttrValue : 'auto'
 		const forceGL = glMode === 'true'
