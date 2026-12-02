@@ -71,6 +71,8 @@ export const EVENT_NAMES = [
 	'page-closed',
 	// Album viewing
 	'gallery-show',
+	'book-ready',
+	'book-page-flip',
 	// Grid views
 	'grid-init',
 	'grid-load',
@@ -173,6 +175,8 @@ export const EVENT_CATALOG: { [K in EventName]: EventSpec } = {
 	'page-closed': { family: 'popover', detail: 'object', trigger: 'close a content page popover' },
 
 	'gallery-show': { family: 'gallery', detail: 'array', trigger: 'navigate an open gallery' },
+	'book-ready': { family: 'gallery', detail: 'object', trigger: 'open a 3D book gallery' },
+	'book-page-flip': { family: 'gallery', detail: 'object', trigger: 'flip a page in a 3D book gallery' },
 
 	'grid-init': { family: 'grid', detail: 'object', trigger: 'let a grid finish initializing' },
 	'grid-load': { family: 'grid', detail: 'void', trigger: 'let every grid image load' },

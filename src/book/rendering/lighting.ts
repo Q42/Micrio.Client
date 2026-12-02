@@ -336,3 +336,67 @@ export function computeLighting(presetName: string, params: Record<string, numbe
 		}
 	}
 }
+
+/** Smoothly interpolates two computed lighting states (`t` in `[0, 1]`). @internal */
+export function lerpLighting(a: LightingState, b: LightingState, t: number): LightingState {
+	const k = clamp01(t)
+	const inv = 1 - k
+	const posArr = new Float32Array(MAX_POINT_LIGHTS * 3)
+	const colArr = new Float32Array(MAX_POINT_LIGHTS * 3)
+	const intArr = new Float32Array(MAX_POINT_LIGHTS)
+
+	const numLights = Math.min(MAX_POINT_LIGHTS, Math.max(a._numPointLights, b._numPointLights))
+	for (let i = 0; i < numLights; i++) {
+		const hasA = i < a._numPointLights
+		const hasB = i < b._numPointLights
+		const i3 = i * 3
+		if (hasA && hasB) {
+			posArr[i3] = a._pointLightPos[i3] * inv + b._pointLightPos[i3] * k
+			posArr[i3 + 1] = a._pointLightPos[i3 + 1] * inv + b._pointLightPos[i3 + 1] * k
+			posArr[i3 + 2] = a._pointLightPos[i3 + 2] * inv + b._pointLightPos[i3 + 2] * k
+			colArr[i3] = a._pointLightColor[i3] * inv + b._pointLightColor[i3] * k
+			colArr[i3 + 1] = a._pointLightColor[i3 + 1] * inv + b._pointLightColor[i3 + 1] * k
+			colArr[i3 + 2] = a._pointLightColor[i3 + 2] * inv + b._pointLightColor[i3 + 2] * k
+			intArr[i] = a._pointLightIntensity[i] * inv + b._pointLightIntensity[i] * k
+		} else if (hasA) {
+			posArr[i3] = a._pointLightPos[i3]
+			posArr[i3 + 1] = a._pointLightPos[i3 + 1]
+			posArr[i3 + 2] = a._pointLightPos[i3 + 2]
+			colArr[i3] = a._pointLightColor[i3]
+			colArr[i3 + 1] = a._pointLightColor[i3 + 1]
+			colArr[i3 + 2] = a._pointLightColor[i3 + 2]
+			intArr[i] = a._pointLightIntensity[i] * inv
+		} else if (hasB) {
+			posArr[i3] = b._pointLightPos[i3]
+			posArr[i3 + 1] = b._pointLightPos[i3 + 1]
+			posArr[i3 + 2] = b._pointLightPos[i3 + 2]
+			colArr[i3] = b._pointLightColor[i3]
+			colArr[i3 + 1] = b._pointLightColor[i3 + 1]
+			colArr[i3 + 2] = b._pointLightColor[i3 + 2]
+			intArr[i] = b._pointLightIntensity[i] * k
+		}
+	}
+
+	return {
+		_lightDir: normalize([
+			a._lightDir[0] * inv + b._lightDir[0] * k,
+			a._lightDir[1] * inv + b._lightDir[1] * k,
+			a._lightDir[2] * inv + b._lightDir[2] * k,
+		]),
+		_lightColor: [
+			a._lightColor[0] * inv + b._lightColor[0] * k,
+			a._lightColor[1] * inv + b._lightColor[1] * k,
+			a._lightColor[2] * inv + b._lightColor[2] * k,
+		],
+		_ambientColor: [
+			a._ambientColor[0] * inv + b._ambientColor[0] * k,
+			a._ambientColor[1] * inv + b._ambientColor[1] * k,
+			a._ambientColor[2] * inv + b._ambientColor[2] * k,
+		],
+		_numPointLights: numLights,
+		_pointLightPos: posArr,
+		_pointLightColor: colArr,
+		_pointLightIntensity: intArr,
+		_bumpStrength: a._bumpStrength * inv + b._bumpStrength * k,
+	}
+}

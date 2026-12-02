@@ -89,8 +89,11 @@ export class OrbitCamera {
 	#restTarget: Vec3 = new Vec3(0, 0, 0)
 	#restRadius: number | null = null
 
-	/** Active programmatic camera flight (`flyToView` / `flyToFullView`), cancelled on user input. */
+	/** Active programmatic camera flight (`flyToView` / `flyToFullView` / `flyToPose`), cancelled on user input. */
 	#flight: {
+		startTheta: number
+		endTheta: number
+		animateTheta: boolean
 		startPhi: number
 		startRadius: number
 		startTarget: Vec3
@@ -100,6 +103,13 @@ export class OrbitCamera {
 		elapsed: number
 		duration: number
 	} | null = null
+
+	/** Subtle continuous sinusoidal camera drift for cinematic storytelling playback. */
+	#driftEnabled = false
+	#driftAmpTheta = 0.025
+	#driftAmpPhi = 0.012
+	#driftSpeed = 0.45
+	#driftTime = 0
 
 	_isZoomedIn(): boolean {
 		return this._canPanLeft || this._canPanRight || this._canPanUp || this._canPanDown
@@ -180,43 +190,77 @@ export class OrbitCamera {
 		return this.#flight !== null
 	}
 
+	_setCinematicDrift(
+		enabled: boolean,
+		opts?: { amplitudeTheta?: number; amplitudePhi?: number; speed?: number },
+	): void {
+		this.#driftEnabled = enabled
+		if (opts?.amplitudeTheta !== undefined) {
+			this.#driftAmpTheta = opts.amplitudeTheta
+		}
+		if (opts?.amplitudePhi !== undefined) {
+			this.#driftAmpPhi = opts.amplitudePhi
+		}
+		if (opts?.speed !== undefined) {
+			this.#driftSpeed = opts.speed
+		}
+	}
+
+	_isDriftEnabled(): boolean {
+		return this.#driftEnabled
+	}
+
 	_cancelFlight(): void {
+		this.#driftEnabled = false
 		if (!this.#flight) {
 			return
 		}
 		this.#flight = null
+		this.#targetTheta = this._theta
 		this.#targetPhi = this._phi
 		this.#targetRadius = this._radius
 		this.#targetTarget._copy(this._target)
 	}
 
-	/** Starts a smooth eased camera flight to `(target, radius, phi)` over `duration` seconds. */
-	_flyTo(target: Vec3, radius: number, phi: number, duration = 0.65, manualZoom = true): void {
+	/** Starts a smooth eased camera flight to `(target, radius, phi[, theta])` over `duration` seconds. */
+	_flyTo(target: Vec3, radius: number, phi: number, duration = 0.65, manualZoom = true, theta?: number): void {
 		const clampedRadius = Math.max(this._minRadius, Math.min(this._maxRadius, radius))
+		const clampedPhi = Math.max(0.08, Math.min(Math.PI * 0.495, phi))
 		const endTarget = target._clone()
 		if (this._panBoundsMin && this._panBoundsMax) {
 			endTarget._x = Math.max(this._panBoundsMin._x, Math.min(this._panBoundsMax._x, endTarget._x))
 			endTarget._y = Math.max(this._panBoundsMin._y, Math.min(this._panBoundsMax._y, endTarget._y))
 			endTarget._z = Math.max(this._panBoundsMin._z, Math.min(this._panBoundsMax._z, endTarget._z))
 		}
+		const animateTheta = theta !== undefined
+		const endTheta = theta ?? this.#targetTheta
 		this._manualZoomActive = manualZoom
 		this.#targetTarget._copy(endTarget)
 		this.#targetRadius = clampedRadius
-		this.#targetPhi = phi
+		this.#targetPhi = clampedPhi
+		if (animateTheta) {
+			this.#targetTheta = endTheta
+		}
 
 		if (duration <= 0) {
 			this.#flight = null
 			this._target._copy(endTarget)
 			this._radius = clampedRadius
-			this._phi = phi
+			this._phi = clampedPhi
+			if (animateTheta) {
+				this._theta = endTheta
+			}
 			return
 		}
 
 		this.#flight = {
+			startTheta: this._theta,
+			endTheta,
+			animateTheta,
 			startPhi: this._phi,
 			startRadius: this._radius,
 			startTarget: this._target._clone(),
-			endPhi: phi,
+			endPhi: clampedPhi,
 			endRadius: clampedRadius,
 			endTarget,
 			elapsed: 0,
@@ -224,7 +268,27 @@ export class OrbitCamera {
 		}
 	}
 
+	/** Flies to an explicit 3D camera pose (useful for cover reveals and dramatic angles). */
+	_flyToPose(opts: {
+		target?: Vec3
+		radius?: number
+		phi?: number
+		theta?: number
+		duration?: number
+		manualZoom?: boolean
+	}): void {
+		const target = opts.target ?? this.#restTarget
+		const radius = opts.radius ?? this.#restRadius ?? this._maxRadius
+		const phi = opts.phi ?? this._phi
+		const duration = opts.duration ?? 0.9
+		const manualZoom = opts.manualZoom ?? radius < this._maxRadius - 1e-4
+		this._flyTo(target, radius, phi, duration, manualZoom, opts.theta)
+	}
+
 	_update(dt: number): void {
+		if (this.#driftEnabled) {
+			this.#driftTime += dt
+		}
 		if (this.#flight) {
 			const f = this.#flight
 			f.elapsed += dt
@@ -236,12 +300,15 @@ export class OrbitCamera {
 			this._target._x = f.startTarget._x + (f.endTarget._x - f.startTarget._x) * e
 			this._target._y = f.startTarget._y + (f.endTarget._y - f.startTarget._y) * e
 			this._target._z = f.startTarget._z + (f.endTarget._z - f.startTarget._z) * e
+			if (f.animateTheta) {
+				this._theta = f.startTheta + (f.endTheta - f.startTheta) * e
+			} else {
+				const t = 1 - Math.exp(-24 * dt)
+				this._theta += (this.#targetTheta - this._theta) * t
+			}
 			if (p >= 1) {
 				this.#flight = null
 			}
-			// Keep theta smoothing responsive if user rotates during flight
-			const t = 1 - Math.exp(-24 * dt)
-			this._theta += (this.#targetTheta - this._theta) * t
 			return
 		}
 		const speed = 24
@@ -259,7 +326,7 @@ export class OrbitCamera {
 	}
 
 	_isMoving(): boolean {
-		if (this.#flight) {
+		if (this.#flight || this.#driftEnabled) {
 			return true
 		}
 		const eps = 1e-6
@@ -291,12 +358,15 @@ export class OrbitCamera {
 	}
 
 	_getEye(): Vec3 {
-		const phi = this.#getEffectivePhi()
+		const driftTheta = this.#driftEnabled ? Math.sin(this.#driftTime * this.#driftSpeed) * this.#driftAmpTheta : 0
+		const driftPhi = this.#driftEnabled ? Math.cos(this.#driftTime * this.#driftSpeed * 0.73) * this.#driftAmpPhi : 0
+		const theta = this._theta + driftTheta
+		const phi = Math.max(0.08, Math.min(Math.PI * 0.495, this.#getEffectivePhi() + driftPhi))
 		const cosPhi = Math.cos(phi)
 		return new Vec3(
-			this._target._x + this._radius * Math.sin(this._theta) * cosPhi,
+			this._target._x + this._radius * Math.sin(theta) * cosPhi,
 			this._target._y + this._radius * Math.sin(phi),
-			this._target._z + this._radius * Math.cos(this._theta) * cosPhi,
+			this._target._z + this._radius * Math.cos(theta) * cosPhi,
 		)
 	}
 

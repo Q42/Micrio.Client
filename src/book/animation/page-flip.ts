@@ -23,6 +23,8 @@ interface AnimSlot {
 	_savedInvMass: number
 	_savedInvMasses?: Float32Array
 	_grabRowOffset: number
+	_flipSpeedOverride?: number
+	_arcPeakOverride?: number
 }
 
 const IDLE_SLOT: AnimSlot = {
@@ -38,9 +40,12 @@ const IDLE_SLOT: AnimSlot = {
 /** @internal */
 export class PageFlipAnimator {
 	_hardCoverPages = new Set<number>()
+	_flipSpeed = FLIP_SPEED
+	_arcPeak = ARC_PEAK
 
-	get #flipDuration(): number {
-		return BASE_FLIP_DURATION / Math.max(0.1, FLIP_SPEED)
+	#flipDurationFor(slot: AnimSlot): number {
+		const speed = slot._flipSpeedOverride ?? this._flipSpeed
+		return BASE_FLIP_DURATION / Math.max(0.1, speed)
 	}
 
 	get _animating(): boolean {
@@ -103,22 +108,22 @@ export class PageFlipAnimator {
 		}
 	}
 
-	_flipLeft(pageIndex?: number, grabRow?: number): void {
+	_flipLeft(pageIndex?: number, grabRow?: number, opts?: { flipSpeed?: number; arcPeak?: number }): void {
 		const pi = pageIndex ?? this.#selectedPage
 		const slot = this.#slots[pi]
 		if (slot === undefined) {
 			return
 		}
-		this.#startAnim(slot, 1, grabRow)
+		this.#startAnim(slot, 1, grabRow, opts)
 	}
 
-	_flipRight(pageIndex?: number, grabRow?: number): void {
+	_flipRight(pageIndex?: number, grabRow?: number, opts?: { flipSpeed?: number; arcPeak?: number }): void {
 		const pi = pageIndex ?? this.#selectedPage
 		const slot = this.#slots[pi]
 		if (slot === undefined) {
 			return
 		}
-		this.#startAnim(slot, -1, grabRow)
+		this.#startAnim(slot, -1, grabRow, opts)
 	}
 
 	_beginDrag(pageIndex: number, grabRow: number): void {
@@ -175,10 +180,12 @@ export class PageFlipAnimator {
 		this.#releaseDriven(mesh, slot)
 	}
 
-	#startAnim(slot: AnimSlot, dir: number, grabRow?: number): void {
+	#startAnim(slot: AnimSlot, dir: number, grabRow?: number, opts?: { flipSpeed?: number; arcPeak?: number }): void {
 		slot._phase = dir > 0 ? 'left' : 'right'
 		slot._startProgress = slot._progress
 		slot._elapsed = 0
+		slot._flipSpeedOverride = opts?.flipSpeed
+		slot._arcPeakOverride = opts?.arcPeak
 		if (grabRow !== undefined) {
 			slot._grabRowOffset = grabRow - GRAB_ROW
 		} else {
@@ -196,6 +203,8 @@ export class PageFlipAnimator {
 			slot._drivenVertex = -1
 			slot._savedInvMass = 1
 			slot._grabRowOffset = 0
+			slot._flipSpeedOverride = undefined
+			slot._arcPeakOverride = undefined
 		}
 	}
 
@@ -204,7 +213,7 @@ export class PageFlipAnimator {
 		return row * GRID_COLS + (GRID_COLS - 1)
 	}
 
-	#computeArcPosition(p: number, mesh: PaperMesh, grabRowOffset: number, out: Vec3): void {
+	#computeArcPosition(p: number, mesh: PaperMesh, grabRowOffset: number, out: Vec3, arcPeak?: number): void {
 		const ci = this.#getCornerVertex(grabRowOffset)
 		const rest = mesh._restPositions
 		const i3 = ci * 3
@@ -214,7 +223,7 @@ export class PageFlipAnimator {
 
 		const theta = p * Math.PI
 		const x = radius * Math.cos(theta)
-		const y = Math.sin(theta) * ARC_PEAK
+		const y = Math.sin(theta) * (arcPeak ?? this._arcPeak)
 		out._set(x, y, rz)
 	}
 
@@ -313,17 +322,19 @@ export class PageFlipAnimator {
 
 		slot._elapsed += dt
 		const target = slot._phase === 'left' ? 1 : 0
-		const fraction = Math.min(slot._elapsed / this.#flipDuration, 1)
+		const fraction = Math.min(slot._elapsed / this.#flipDurationFor(slot), 1)
 		const eased = fraction * fraction * (3 - 2 * fraction)
 		slot._progress = slot._startProgress + (target - slot._startProgress) * eased
 
 		if (fraction >= 1) {
 			slot._progress = target
 			slot._phase = 'idle'
+			slot._flipSpeedOverride = undefined
+			slot._arcPeakOverride = undefined
 			return true
 		}
 
-		this.#computeArcPosition(slot._progress, mesh, slot._grabRowOffset, outArcPos)
+		this.#computeArcPosition(slot._progress, mesh, slot._grabRowOffset, outArcPos, slot._arcPeakOverride)
 		return false
 	}
 
@@ -385,7 +396,7 @@ export class PageFlipAnimator {
 			}
 
 			const tempArc = new Vec3()
-			this.#computeArcPosition(slot._progress, mesh, slot._grabRowOffset, tempArc)
+			this.#computeArcPosition(slot._progress, mesh, slot._grabRowOffset, tempArc, slot._arcPeakOverride)
 			this.#driveCorner(mesh, pi, slot, tempArc)
 		}
 	}

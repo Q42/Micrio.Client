@@ -222,6 +222,7 @@ export class Gallery {
 
 	#parent: MicrioImage | null = null
 	#zoomOutHandler: (() => Promise<void>) | undefined
+	#book3d: Models.Book3D.Controller | undefined
 
 	/** @internal */
 	readonly _items: Models.ImageInfo.ImageInfo[]
@@ -244,6 +245,16 @@ export class Gallery {
 	/** The {@link Grid} controller for this gallery, when `type === 'grid'` and attached. */
 	get grid(): Grid | undefined {
 		return this.#parent?.grid
+	}
+
+	/** The 3D book cinematic controller for this gallery, when `type === 'book3d'` and mounted. */
+	get book3d(): Models.Book3D.Controller | undefined {
+		return this.#book3d
+	}
+
+	/** @internal Registers or clears the mounted 3D book controller facade. */
+	_setBook3d(controller?: Models.Book3D.Controller): void {
+		this.#book3d = controller
 	}
 
 	/** Finds a {@link MicrioImage} in this gallery by its Micrio ID. */

@@ -16,7 +16,7 @@ import {
 	ANIM_PAGE_DEPTH_OFFSET,
 	LIGHTING_PRESET,
 } from '../core/settings'
-import { computeLighting, getPresets } from './lighting'
+import { computeLighting, getPresets, lerpLighting } from './lighting'
 import { computeWeightFactor, computePageSpineY } from '../animation/spine-sync'
 import { createGLProgram, setupTextureParams, createWhiteTexture } from './gl-utils'
 import paperVertSrc from './shaders/paper.vert.glsl?raw'
@@ -113,6 +113,12 @@ export class PaperRenderer {
 	#activePreset: string = LIGHTING_PRESET
 	#presetParams: Record<string, number> = {}
 	#staticLighting: ReturnType<typeof computeLighting> | null = null
+	#lightingTransition: {
+		fromPreset: string
+		fromParams: Record<string, number>
+		startTime: number
+		durationSec: number
+	} | null = null
 	#pointLightPosData: Float32Array = new Float32Array(8 * 3)
 	#pointLightColorData: Float32Array = new Float32Array(8 * 3)
 	#pointLightIntensityData: Float32Array = new Float32Array(8)
@@ -121,6 +127,10 @@ export class PaperRenderer {
 	#animPagesScratch: MeshData[] = []
 
 	public _tiltShiftEnabled: boolean = TILT_SHIFT_ENABLED
+	public _tiltShiftFocusCenter: number = TILT_SHIFT_FOCUS_CENTER
+	public _tiltShiftFocusWidth: number = TILT_SHIFT_FOCUS_WIDTH
+	public _tiltShiftBlurRadius: number = TILT_SHIFT_BLUR_RADIUS
+	public _tiltShiftBlurFalloff: number = TILT_SHIFT_BLUR_FALLOFF
 
 	/** When true, page margins without a texture are discarded (see-through) instead of drawn as transparent, so pages behind remain visible. */
 	public _seeThroughMargins = false
@@ -373,6 +383,7 @@ export class PaperRenderer {
 	}
 
 	_setLightingPreset(name: string, params: Record<string, number>): void {
+		this.#lightingTransition = null
 		if (name && name !== this.#activePreset) {
 			this.#activePreset = name
 			this.#presetParams = { ...params }
@@ -382,7 +393,52 @@ export class PaperRenderer {
 		this.#staticLighting = null
 	}
 
+	_transitionLightingPreset(name: string, params: Record<string, number>, durationMs: number): void {
+		if (!name) {
+			return
+		}
+		if (durationMs <= 0 || (name === this.#activePreset && Object.keys(params).length === 0)) {
+			this._setLightingPreset(name, params)
+			return
+		}
+		this.#lightingTransition = {
+			fromPreset: this.#activePreset,
+			fromParams: { ...this.#presetParams },
+			startTime: performance.now() / 1000,
+			durationSec: durationMs / 1000,
+		}
+		this.#activePreset = name
+		this.#presetParams = { ...params }
+		this.#staticLighting = null
+	}
+
+	_isLightingTransitioning(): boolean {
+		return this.#lightingTransition !== null
+	}
+
+	_setTiltShift(
+		enabled: boolean,
+		opts?: { focusCenter?: number; focusWidth?: number; blurRadius?: number; blurFalloff?: number },
+	): void {
+		this._tiltShiftEnabled = enabled
+		if (opts?.focusCenter !== undefined) {
+			this._tiltShiftFocusCenter = opts.focusCenter
+		}
+		if (opts?.focusWidth !== undefined) {
+			this._tiltShiftFocusWidth = opts.focusWidth
+		}
+		if (opts?.blurRadius !== undefined) {
+			this._tiltShiftBlurRadius = opts.blurRadius
+		}
+		if (opts?.blurFalloff !== undefined) {
+			this._tiltShiftBlurFalloff = opts.blurFalloff
+		}
+	}
+
 	_isLightingAnimated(): boolean {
+		if (this.#lightingTransition !== null) {
+			return true
+		}
 		const presets = getPresets()
 		const p = presets.find((preset) => preset.name === this.#activePreset)
 		return p?.isAnimated ?? false
@@ -787,9 +843,22 @@ export class PaperRenderer {
 		const aspect = this.#canvas.width / Math.max(1, this.#canvas.height)
 		const viewProj = camera._getViewProjectionMatrix(aspect)
 
+		const nowSec = performance.now() / 1000
 		let lighting: ReturnType<typeof computeLighting>
-		if (this._isLightingAnimated()) {
-			lighting = computeLighting(this.#activePreset, this.#presetParams, performance.now() / 1000)
+		if (this.#lightingTransition) {
+			const tr = this.#lightingTransition
+			const rawT = Math.min(1, Math.max(0, (nowSec - tr.startTime) / Math.max(1e-4, tr.durationSec)))
+			const smoothT = rawT * rawT * (3 - 2 * rawT)
+			const toLight = computeLighting(this.#activePreset, this.#presetParams, nowSec)
+			if (rawT >= 1) {
+				this.#lightingTransition = null
+				lighting = toLight
+			} else {
+				const fromLight = computeLighting(tr.fromPreset, tr.fromParams, nowSec)
+				lighting = lerpLighting(fromLight, toLight, smoothT)
+			}
+		} else if (this._isLightingAnimated()) {
+			lighting = computeLighting(this.#activePreset, this.#presetParams, nowSec)
 		} else {
 			if (!this.#staticLighting) {
 				this.#staticLighting = computeLighting(this.#activePreset, this.#presetParams, 0)
@@ -865,8 +934,8 @@ export class PaperRenderer {
 			const t = range > 0 ? (camera._radius - camera._minRadius) / range : 0
 			const strength = Math.max(0.05, 1 - t)
 
-			const blurRadius = TILT_SHIFT_BLUR_RADIUS * strength
-			const blurFalloff = TILT_SHIFT_BLUR_FALLOFF * strength
+			const blurRadius = this._tiltShiftBlurRadius * strength
+			const blurFalloff = this._tiltShiftBlurFalloff * strength
 
 			// Pass 1: horizontal separable blur → blurFbo
 			gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.blur._fbo)
@@ -889,8 +958,8 @@ export class PaperRenderer {
 
 			gl.useProgram(this.#blurVProgram)
 			gl.uniform2f(this.#blurVULoc._texelSize, texelX, texelY)
-			gl.uniform1f(this.#blurVULoc._focusCenter, TILT_SHIFT_FOCUS_CENTER)
-			gl.uniform1f(this.#blurVULoc._focusWidth, TILT_SHIFT_FOCUS_WIDTH)
+			gl.uniform1f(this.#blurVULoc._focusCenter, this._tiltShiftFocusCenter)
+			gl.uniform1f(this.#blurVULoc._focusWidth, this._tiltShiftFocusWidth)
 			gl.uniform1f(this.#blurVULoc._blurRadius, blurRadius)
 			gl.uniform1f(this.#blurVULoc._blurFalloff, blurFalloff)
 

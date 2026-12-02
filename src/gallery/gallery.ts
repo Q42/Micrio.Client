@@ -623,6 +623,9 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			_onPageChange: (p: number) => {
 				void this.#goto(p)
 			},
+			_onPageFlipStart: (ev) => {
+				micrio.events._dispatch('book-page-flip', ev)
+			},
 			_onDraw: (_drawn: { id: string; bounds: [number, number, number, number] }[]) => {
 				const nextVisible = new Set<MicrioImage>()
 				for (const drawn of _drawn) {
@@ -658,6 +661,8 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		}
 		parent.camera._isZoomedInOverride = () => book3d.isZoomedIn()
 		parent.camera._flyToFullViewOverride = (opts) => book3d.flyToFullView(opts)
+		const book3dController = book3d._createController()
+		this._props.controller?._setBook3d(book3dController)
 		void this.#book3d._ready.then(() => {
 			// A late resolve after the gallery was removed must not touch a torn-down parent.
 			if (!this.isConnected) {
@@ -665,6 +670,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			}
 			parent._placed = true
 			this.#frameChanged()
+			micrio.events._dispatch('book-ready', book3dController)
 		})
 	}
 
@@ -864,6 +870,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// own frame forever — and keeps driving `img.visible`/`state.view` on this removed gallery.
 		// `#loadBook3d` already stops a book it replaces; the teardown path has to do the same.
 		if (this.#book3d) {
+			this._props.controller?._setBook3d()
 			this.#book3d._stop()
 			this.#book3d = undefined
 			const micrio = this.#parentImage?.engine.micrio
