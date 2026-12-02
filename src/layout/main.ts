@@ -249,7 +249,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 				const d = c.$data
 				const galleryId = c.$settings.gallery?.id
 				const startKey = c.id || (galleryId ? `__gallery__:${galleryId}` : '__gallery__')
-				if (d && this.#didStart.indexOf(startKey) < 0) {
+				if (d && !get(micrio.editMode) && this.#didStart.indexOf(startKey) < 0) {
 					const autoStart = c.$settings.start
 					const galleryHost = micrio.gallery?.hostImage
 					let galleryStartKey: string | undefined
@@ -269,7 +269,12 @@ export class MicrioMain extends MicrioElement<MainProps> {
 						void tick()
 							.then(tick)
 							.then(() => {
-								if (get(micrio.state.popover) || get(micrio.state.marker) || get(micrio.state.tour)) {
+								if (
+									get(micrio.editMode) ||
+									get(micrio.state.popover) ||
+									get(micrio.state.marker) ||
+									get(micrio.state.tour)
+								) {
 									return
 								}
 								switch (autoStart.type) {
