@@ -9,7 +9,7 @@ import { idIsV5 } from '$utils/id'
 import { MicrioError, getErrorMessage } from '$core/error'
 import { DataLoader } from '$utils/dataLoader'
 import { VERSION } from './version'
-import { ATTRIBUTE_OPTIONS as AO, DEFAULT_SETTINGS } from './globals'
+import { ATTRIBUTE_OPTIONS as AO, DEFAULT_SETTINGS, _setMicrioEnv } from './globals'
 import { writable, get, tick } from '$core/store'
 import { Frame } from './frame'
 import { Engine } from '$render/engine'
@@ -712,6 +712,9 @@ export class HTMLMicrioElement extends MicrioElement {
 		if (aborted()) {
 			return
 		}
+		if (this.dataset.env) {
+			_setMicrioEnv(this.dataset.env)
+		}
 		const opts = this.#getOptions()
 		if (!opts.settings) {
 			opts.settings = {}
@@ -866,6 +869,9 @@ export class HTMLMicrioElement extends MicrioElement {
 
 		// ── Resolve input to a BundleImage ────────────────────────────────────
 
+		if (this.dataset.env) {
+			_setMicrioEnv(this.dataset.env)
+		}
 		const attrOpts = this.#getOptions()
 		let bundle: Models.ImageBundle.BundleImage
 

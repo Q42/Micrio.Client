@@ -15,6 +15,8 @@ export namespace Attributes {
 		lang?: string
 		/** For custom hosted Micrio images, specify the root URL. Default: Based on image */
 		'data-path'?: string
+		/** Target Micrio API domain (`'micrio.dev'` or `'micr.io'`). Default: auto-detected from hostname */
+		'data-env'?: 'micrio.dev' | 'micr.io'
 		/** Set this to 'cover' to start the image using the full viewport. Default: undefined */
 		'data-inittype'?: string
 		/** The user cannot zoom out further than the full viewport. Default: undefined */
