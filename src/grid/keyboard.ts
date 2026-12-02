@@ -1,5 +1,6 @@
 import { Grid } from './grid'
 import type { MicrioImage } from '$core/image'
+import { get } from '$core/store'
 import { isEditableTarget } from '$utils/dom'
 import { pointInArea } from '$utils/math'
 
@@ -152,8 +153,20 @@ export function hookGridKeys(grid: Grid): () => void {
 	const keyHandler = createGridKeyHandler(grid)
 	document.addEventListener('keydown', keyHandler)
 
+	const isGridCanvasHit = (target: EventTarget | null): boolean =>
+		(target === grid.micrio || target === grid.micrio.canvas.element) &&
+		grid.$focussed === undefined &&
+		!get(grid.micrio.editMode) &&
+		get(grid.micrio.state.popover) === undefined &&
+		get(grid.micrio.state.tour) === undefined &&
+		get(grid.micrio.state.marker) === undefined
+
 	let clickDown: { x: number; y: number } | undefined
 	const onPointerDown = (e: PointerEvent) => {
+		if (!isGridCanvasHit(e.target)) {
+			clickDown = undefined
+			return
+		}
 		clickDown = { x: e.clientX, y: e.clientY }
 	}
 	const onPointerUp = (e: PointerEvent) => {
@@ -162,7 +175,7 @@ export function hookGridKeys(grid: Grid): () => void {
 		}
 		const dist = Math.hypot(e.clientX - clickDown.x, e.clientY - clickDown.y)
 		clickDown = undefined
-		if (dist > 10) {
+		if (dist > 10 || !isGridCanvasHit(e.target)) {
 			return
 		}
 		const [vx, vy] = grid.image.camera.getCoo(e.clientX, e.clientY, true)

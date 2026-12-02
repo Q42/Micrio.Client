@@ -1227,11 +1227,6 @@ export class Grid extends MicrioElement<GridProps> {
 		this.micrio._engine._itemTransitionTimingFunction = getEasing((this.#timingFunction = fn))
 	}
 
-	/** Simulate clicking a cell by image instance or ID (focuses or zooms according to `grid.clickable`). */
-	clickCell(img?: MicrioImage | string): void {
-		this._clickCell(img)
-	}
-
 	/** @internal */
 	_clickCell(_img?: MicrioImage | string): void {
 		const img = typeof _img === 'string' ? this._imageMap.get(_img) : _img

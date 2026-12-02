@@ -574,4 +574,47 @@ describe('grid effects', () => {
 		expect(get(grid._markersShown)).toEqual([])
 		viewer.destroy()
 	})
+
+	it('does not focus a grid cell underneath when clicking a Welcome Screen CTA button', async () => {
+		const { viewer, grid, ids } = await openGrid(
+			fast({
+				grid: { clickable: 'focus', panZoom: 'grid' },
+				settings: { hookKeys: true },
+				pages: [
+					{
+						id: 'p-welcome-click',
+						i18n: { en: { title: 'Welcome', content: '<p>Intro</p>' } },
+						buttons: [{ i18nTitle: { en: 'Explore Freely' }, type: 'close' }],
+					},
+				],
+				imageSettings: {
+					0: { start: { type: 'page', id: 'p-welcome-click' } },
+				},
+			}),
+		)
+
+		const findExploreBtn = () =>
+			Array.from(viewer.el.querySelectorAll('micrio-popover menu.right button')).find(
+				(b) => b.textContent?.trim() === 'Explore Freely',
+			) as HTMLButtonElement | undefined
+
+		await waitFor(() => Boolean(findExploreBtn()), 3000, 'Explore Freely CTA rendered')
+		const btn = findExploreBtn()
+		if (!btn) {
+			throw new Error('Explore Freely button not found')
+		}
+		const rect = btn.getBoundingClientRect()
+		const cx = rect.left + rect.width / 2
+		const cy = rect.top + rect.height / 2
+
+		btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy }))
+		btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx, clientY: cy }))
+		btn.click()
+		await settleFrames(4)
+
+		expect(get(viewer.el.state.popover)).toBeUndefined()
+		expect(grid.$focussed).toBeUndefined()
+		expect(layoutIds(grid)).toHaveLength(ids.length)
+		viewer.destroy()
+	})
 })
