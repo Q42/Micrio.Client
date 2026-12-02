@@ -58,6 +58,7 @@ export interface FakeImage {
 	_placed: boolean
 	$info: Models.ImageInfo.ImageInfo
 	$settings: Models.ImageInfo.Settings
+	_settings: Writable<Partial<Models.ImageInfo.Settings>>
 	album?: Models.Album
 	data: Writable<Models.ImageData.ImageData | undefined>
 	visible: Writable<boolean>
@@ -127,6 +128,7 @@ export function fakeImage(overrides: Partial<FakeImage> = {}): FakeImage {
 			tileSize: 256,
 		} as Models.ImageInfo.ImageInfo,
 		$settings: {} as Models.ImageInfo.Settings,
+		_settings: writable<Partial<Models.ImageInfo.Settings>>({}),
 		data: writable<Models.ImageData.ImageData | undefined>(),
 		visible: writable(false),
 		video: writable<HTMLVideoElement | undefined>(),

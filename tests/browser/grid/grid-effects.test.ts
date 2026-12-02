@@ -480,6 +480,7 @@ describe('grid effects', () => {
 						marker('m-step-0', {
 							view: [0.1, 0.1, 0.4, 0.4],
 							popupType: 'popup',
+							data: { noAnimate: true },
 							i18n: { en: { title: 'Portrait Intro', body: '<p>Step 1 text</p>' } },
 						}),
 					],
@@ -487,7 +488,7 @@ describe('grid effects', () => {
 						marker('m-step-1', {
 							view: [0.2, 0.2, 0.4, 0.4],
 							popupType: 'popup',
-							data: { gridTourTransition: 'slide-right' },
+							data: { noAnimate: true, gridTourTransition: 'slide-right' },
 							i18n: { en: { title: 'Mill Detail', body: '<p>Step 2 text</p>' } },
 						}),
 					],

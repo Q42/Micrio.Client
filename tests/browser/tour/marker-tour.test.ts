@@ -168,7 +168,7 @@ describe('marker tour navigation from the markers', () => {
 		const tour = markerTour({ steps: ['m1', 'm2', 'm3'] })
 		const viewer = await mountTour(tourBundle({ markerTours: [tour] }))
 		viewer.el.state.tour.set(tour)
-		await settle()
+		await waitFor(() => viewer.el.$current?.state.$marker?.id === 'm1', 4000, 'tour opens step 1')
 
 		// Opening the third step's marker from outside the UI must move the tour to it
 		viewer.el.$current?.state.marker.set('m3')
