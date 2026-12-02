@@ -617,4 +617,50 @@ describe('grid effects', () => {
 		expect(layoutIds(grid)).toHaveLength(ids.length)
 		viewer.destroy()
 	})
+
+	it('shows a reset button on filtered sub-layouts and auto-resets on tour end or video tour start', async () => {
+		const { viewer, grid, ids } = await openGrid(fast())
+		const pairEffect: Models.Grid.GridEffect = {
+			id: 'eff-sub-pair',
+			name: 'Sub Pair',
+			steps: [
+				{
+					type: 'layout',
+					cells: [
+						{ id: ids[0], size: [1, 1] },
+						{ id: ids[1], size: [1, 1] },
+					],
+					arrangement: 'row',
+					duration: 0,
+				},
+			],
+		}
+		grid.setEffects([pairEffect])
+
+		// 1. Sub-layout shows reset button; clicking it returns to full opening layout
+		await grid.runEffect('eff-sub-pair')
+		expect(layoutIds(grid)).toEqual([ids[0], ids[1]])
+		const resetBtn = viewer.el.querySelector<HTMLButtonElement>('micrio-button.grid-reset button')
+		expect(resetBtn).not.toBeNull()
+		resetBtn?.click()
+		await waitFor(() => layoutIds(grid).length === ids.length, 3000, 'reset button restores full grid')
+		expect(viewer.el.querySelector('micrio-button.grid-reset')).toBeNull()
+
+		// 2. Starting a Grid video tour while in a filtered sub-layout auto-resets to full grid
+		await grid.runEffect('eff-sub-pair')
+		expect(layoutIds(grid)).toEqual([ids[0], ids[1]])
+		viewer.el.state.tour.set({
+			id: 'vt-showcase',
+			i18n: { en: { title: 'Showcase', duration: 10, timeline: [], events: [] } },
+		})
+		await waitFor(() => layoutIds(grid).length === ids.length, 3000, 'video tour auto-resets sub-layout')
+
+		// 3. Ending a tour while in a sub-layout auto-resets back to full grid
+		await grid.runEffect('eff-sub-pair')
+		expect(layoutIds(grid)).toEqual([ids[0], ids[1]])
+		viewer.el.state.tour.set(undefined)
+		await waitFor(() => layoutIds(grid).length === ids.length, 3000, 'tour end auto-resets grid')
+		expect(grid._hasHistory).toBe(false)
+		viewer.destroy()
+	})
 })

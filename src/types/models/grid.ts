@@ -56,10 +56,12 @@ export namespace Grid {
 
 	/* @internal */
 	export interface GridHistory {
-		layout: { id?: string; empty?: boolean; view?: Camera.View; size?: [number, number?] }[]
+		layout: { id?: string; empty?: boolean; view?: Camera.View; size?: [number, number?]; cover?: boolean }[]
 		horizontal: boolean
 		/** Explicit column count the layout was set with, if any */
 		columns?: number
+		/** Cover mode active when this history entry was recorded */
+		cover?: boolean
 		view?: Camera.View
 	}
 

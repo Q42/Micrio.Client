@@ -145,6 +145,11 @@ export class Grid extends MicrioElement<GridProps> {
 
 	#history: Models.Grid.GridHistory[] = []
 
+	/** True when the grid has navigated away from its initial layout. @internal */
+	get _hasHistory(): boolean {
+		return this.#history.length > 0
+	}
+
 	/** @internal */
 	_aniDurationIn = 1
 	#aniDurationOut = 0.5
@@ -173,6 +178,8 @@ export class Grid extends MicrioElement<GridProps> {
 	#setId = 0
 	#timingFunction: Models.Camera.TimingFunction = 'ease'
 	#closeBtn!: HTMLElement
+	#resetBtn!: HTMLElement
+	#syncNavButtons: (() => void) | undefined
 
 	/** @internal */
 	static _handlingKeys = false
@@ -270,19 +277,51 @@ export class Grid extends MicrioElement<GridProps> {
 		this.#closeBtn = createElement('micrio-button', {
 			setProps: { type: 'close', onclick: () => this.back(), title: 'Close' },
 		})
+		this.#resetBtn = createElement('micrio-button', {
+			className: 'grid-reset',
+			setProps: {
+				type: 'close',
+				onclick: () => {
+					void this.reset().catch(() => {})
+				},
+				title: 'Reset grid',
+			},
+		})
 		this._addCleanup(() => {
 			this.#closeBtn.remove()
+			this.#resetBtn.remove()
+			this.#syncNavButtons = undefined
 		})
 		if (!g?.noCloseButton) {
 			const syncCloseBtn = () => {
-				if (this.$focussed && !get(this.micrio.editMode)) {
+				const editMode = get(this.micrio.editMode)
+				if (this.$focussed && !editMode) {
+					this.#resetBtn.remove()
 					this.append(this.#closeBtn)
 				} else {
 					this.#closeBtn.remove()
+					const isSubLayout =
+						!this.$focussed &&
+						this.#history.length > 0 &&
+						this._current.length > 1 &&
+						this._current.length < this._images.length
+					if (
+						isSubLayout &&
+						!editMode &&
+						this.micrio.state.$tour === undefined &&
+						get(this.micrio.state.popover) === undefined
+					) {
+						this.parentElement?.append(this.#resetBtn)
+					} else {
+						this.#resetBtn.remove()
+					}
 				}
 			}
+			this.#syncNavButtons = syncCloseBtn
 			this._addCleanup(this._focussed.subscribe(syncCloseBtn))
 			this._addCleanup(this.micrio.editMode.subscribe(syncCloseBtn))
+			this._addCleanup(this.micrio.state.tour.subscribe(syncCloseBtn))
+			this._addCleanup(this.micrio.state.popover.subscribe(syncCloseBtn))
 		}
 
 		this.micrio.events._dispatch('grid-init', this)
@@ -415,6 +454,28 @@ export class Grid extends MicrioElement<GridProps> {
 			this._addCleanup(this.micrio.editMode.subscribe(syncGridOverlay))
 		}
 
+		// Reset the grid cleanly when a tour finishes (instead of stranding the user in a mid-tour
+		// sub-layout) and before a Grid video tour starts from a focused tile or filtered sub-layout.
+		let prevTour: Models.ImageData.MarkerTour | Models.ImageData.VideoTour | undefined
+		this._addCleanup(
+			this.micrio.state.tour.subscribe((nextTour) => {
+				const wasTour = prevTour
+				prevTour = nextTour
+				if (get(this.micrio.editMode)) {
+					return
+				}
+				if (wasTour !== undefined && nextTour === undefined) {
+					if (this.$focussed !== undefined || this.#history.length > 0) {
+						void this.reset().catch(() => {})
+					}
+				} else if (nextTour !== undefined && !('steps' in nextTour)) {
+					if (this.$focussed !== undefined || this.#history.length > 0) {
+						void this.reset(0).catch(() => {})
+					}
+				}
+			}),
+		)
+
 		this.#_tourEventHandler = createTourEventHandler(this)
 		this.micrio.addEventListener('tour-event', this.#_tourEventHandler)
 		this.#onSerialPause = () => {
@@ -540,12 +601,14 @@ export class Grid extends MicrioElement<GridProps> {
 					? { empty: true, size: e.size }
 					: {
 							id: e.id,
-							view: byId.get(e.id)?.state.$view,
+							view: e.view !== undefined ? (byId.get(e.id)?.state.$view ?? e.view) : undefined,
 							size: this.#cellSizes.get(e.id) ?? e.size,
+							cover: e.cover,
 						},
 			),
 			horizontal: this.#isHorizontal,
 			columns: this.#currentColumns,
+			cover: this.#currentCover,
 			view: this.image.camera.getView(),
 		})
 	}
@@ -803,6 +866,7 @@ export class Grid extends MicrioElement<GridProps> {
 					}
 				}
 				this._lastAction = undefined
+				this.#syncNavButtons?.()
 				resolved = true
 				ok(this._current)
 			}
@@ -1150,11 +1214,12 @@ export class Grid extends MicrioElement<GridProps> {
 			duration,
 			noCamAni,
 			forceAni,
-			cover: this.image.$settings?.initType === 'cover',
+			cover: state?.cover ?? this.image.$settings?.initType === 'cover',
 			horizontal: state !== undefined ? state.horizontal : false,
 			columns: state?.columns,
 		}).then((i) => {
 			this.#history.length = 0
+			this.#syncNavButtons?.()
 			this.micrio.current.set(this.image)
 			return i
 		})
@@ -1202,8 +1267,10 @@ export class Grid extends MicrioElement<GridProps> {
 			noHistory: true,
 			horizontal: state.horizontal,
 			columns: state.columns,
+			cover: state.cover ?? this.image.$settings?.initType === 'cover',
 			view: state.view,
 		})
+		this.#syncNavButtons?.()
 	}
 
 	#layoutFromHistoryEntry(state: Models.Grid.GridHistory | undefined): Models.Grid.GridEntry[] | undefined {
@@ -1218,7 +1285,12 @@ export class Grid extends MicrioElement<GridProps> {
 				if (!this._imageMap.has(entry.id)) {
 					return null
 				}
-				return { id: entry.id, size: entry.size ?? [1], view: entry.view }
+				return {
+					id: entry.id,
+					size: entry.size ?? [1],
+					...(entry.view !== undefined ? { view: entry.view } : {}),
+					...(entry.cover !== undefined ? { cover: entry.cover } : {}),
+				}
 			})
 			.filter((entry): entry is Models.Grid.GridEntry => entry !== null)
 	}

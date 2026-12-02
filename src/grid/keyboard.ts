@@ -103,7 +103,7 @@ function createGridKeyHandler(grid: Grid): (e: KeyboardEvent) => void {
 				grid.back().catch(() => {})
 				e.preventDefault()
 				e.stopPropagation()
-			} else if (!grid.image.camera.isZoomedOut()) {
+			} else if (!grid.image.camera.isZoomedOut() || grid._hasHistory) {
 				grid.reset().catch(() => {})
 				e.preventDefault()
 				e.stopPropagation()

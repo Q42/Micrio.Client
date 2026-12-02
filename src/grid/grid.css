@@ -45,3 +45,11 @@ micrio-grid .close {
 	z-index: 2;
 	pointer-events: auto;
 }
+micrio-main > micrio-button.grid-reset {
+	position: absolute;
+	display: block;
+	top: var(--micrio-border-margin);
+	right: var(--micrio-border-margin);
+	z-index: 3;
+	pointer-events: auto;
+}
