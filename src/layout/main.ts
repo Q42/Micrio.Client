@@ -73,6 +73,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	#info: Models.ImageInfo.ImageInfo | undefined
 	#settings: Writable<Models.ImageInfo.Settings> | undefined
 	#settingsUnsub: (() => void) | undefined
+	#gridMarkersUnsub: (() => void) | undefined
 	#dataUnsubs = new Map<MicrioImage, () => void>()
 	#galleryShown: Gallery | undefined
 	#omniImageShown: MicrioImage | undefined
@@ -199,6 +200,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			}),
 		)
 		this._addCleanup(() => this.#settingsUnsub?.())
+		this._addCleanup(() => this.#gridMarkersUnsub?.())
 		this._addCleanup(() => {
 			this.#destroyAudio()
 		})
@@ -228,6 +230,12 @@ export class MicrioMain extends MicrioElement<MainProps> {
 				this.#settingsUnsub = this.#settings?.subscribe(() => {
 					this.#queueSync()
 				})
+				this.#gridMarkersUnsub?.()
+				this.#gridMarkersUnsub = micrio.gallery?.grid?._markersShown.subscribe(
+					skipFirst(() => {
+						this.#queueSync()
+					}),
+				)
 				this.#syncDataSubscriptions(micrio)
 				if (!this.#logoOrg && DataLoader._getOrganisation()?.logo) {
 					this.#logoOrg = DataLoader._getOrganisation()
@@ -448,11 +456,14 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		this.#show('toolbar', showToolbar, () => createElement('micrio-toolbar'))
 
 		const $visible = get(micrio._visible)
+		const $gridMarkersShown = micrio.gallery?.grid ? get(micrio.gallery.grid._markersShown) : []
+		const markerImages =
+			$gridMarkersShown.length > 0 ? Array.from(new Set([...$visible, ...$gridMarkersShown])) : $visible
 		this.#syncImageLayer(
 			this.#markerElements,
 			'micrio-markers',
 			'markers',
-			$visible,
+			markerImages,
 			showMarkers,
 			(i) =>
 				(!i.opts?.isEmbed || Boolean(i.opts?.useParentCamera)) &&

@@ -3,7 +3,7 @@ import { MicrioElement } from '$core/component'
 import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import type { HTMLMicrioElement } from '$core/element'
-import { get } from '$core/store'
+import { get, tick } from '$core/store'
 import { i18n } from '$core/i18n/strings'
 import { DataLoader } from '$utils/dataLoader'
 import { setVideoTourActive } from '$media/videotour'
@@ -197,10 +197,43 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					}
 				}
 
-				const img =
-					si.micrioId && micrio.$current?.id !== si.micrioId
-						? await micrio.open(si.micrioId, { startView })
-						: micrio.$current
+				const activeGrid = micrio.gallery?.grid
+				const gridImg = activeGrid && si.micrioId ? activeGrid.getImage(si.micrioId) : undefined
+				let img: MicrioImage | undefined
+				if (activeGrid && gridImg) {
+					const stayInGrid = Boolean(
+						si.gridView ||
+						marker?.data?._meta?.gridView ||
+						marker?.data?._meta?.gridAction ||
+						marker?.data?.gridEffect !== undefined,
+					)
+					if (stayInGrid) {
+						if (activeGrid.$focussed && (si.gridView || marker?.data?._meta?.gridView)) {
+							activeGrid.blur()
+						}
+						if (!get(activeGrid._markersShown).includes(gridImg)) {
+							activeGrid._markersShown.set([gridImg])
+						}
+						await tick()
+						img = gridImg
+					} else {
+						if (get(activeGrid._markersShown).length > 0) {
+							activeGrid._markersShown.set([])
+						}
+						if (activeGrid.$focussed !== gridImg) {
+							await activeGrid.gridFocus(gridImg, {
+								view: startView,
+								transition: marker?.data?.gridTourTransition,
+							})
+						}
+						img = gridImg
+					}
+				} else {
+					img =
+						si.micrioId && micrio.$current?.id !== si.micrioId
+							? await micrio.open(si.micrioId, { startView })
+							: micrio.$current
+				}
 				if (!this.isConnected || this.#currentStep !== newIdx) {
 					return
 				}
@@ -351,6 +384,9 @@ export class MicrioTour extends MicrioElement<TourProps> {
 						if (img) {
 							img.state.marker.set(undefined)
 						}
+					}
+					if (micrio.gallery?.grid && get(micrio.gallery.grid._markersShown).length > 0) {
+						micrio.gallery.grid._markersShown.set([])
 					}
 					// A stopped tour forgets its step, so starting it again — from the toolbar,
 					// for instance — begins at its first step instead of resuming the old one.

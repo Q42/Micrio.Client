@@ -471,4 +471,107 @@ describe('grid effects', () => {
 		expect(get(viewer.el.state.popover)).toBeUndefined()
 		viewer.destroy()
 	})
+
+	it('focuses tiles, opens marker popups, and runs mid-tour gridView effects in a Grid marker tour', async () => {
+		const { viewer, grid, ids } = await openGrid(
+			fast({
+				markers: {
+					0: [
+						marker('m-step-0', {
+							view: [0.1, 0.1, 0.4, 0.4],
+							popupType: 'popup',
+							i18n: { en: { title: 'Portrait Intro', body: '<p>Step 1 text</p>' } },
+						}),
+					],
+					1: [
+						marker('m-step-1', {
+							view: [0.2, 0.2, 0.4, 0.4],
+							popupType: 'popup',
+							data: { gridTourTransition: 'slide-right' },
+							i18n: { en: { title: 'Mill Detail', body: '<p>Step 2 text</p>' } },
+						}),
+					],
+					2: [
+						marker('m-step-grid', {
+							view: [0, 0, 1, 1],
+							popupType: 'popup',
+							data: {
+								gridEffect: 'eff-mid-tour-pair',
+								_meta: { gridView: true },
+							},
+							i18n: { en: { title: 'Side-by-Side Comparison', body: '<p>Grid overview step</p>' } },
+						}),
+					],
+				},
+				bundleTours: (gridIds) => [
+					{
+						id: 't-grid-full',
+						i18n: { en: { title: 'Full Grid Tour' } },
+						steps: [`m-step-0,${gridIds[0]}`, `m-step-1,${gridIds[1]}`, `m-step-grid,${gridIds[2]}`],
+						stepInfo: [
+							{ markerId: 'm-step-0', micrioId: gridIds[0] ?? '', duration: 0, gridView: false },
+							{ markerId: 'm-step-1', micrioId: gridIds[1] ?? '', duration: 0, gridView: false },
+							{ markerId: 'm-step-grid', micrioId: gridIds[2] ?? '', duration: 0, gridView: true },
+						],
+						initialStep: 0,
+					},
+				],
+			}),
+		)
+
+		grid.setEffects([
+			{
+				id: 'eff-mid-tour-pair',
+				name: 'Mid-Tour Pair',
+				steps: [
+					{
+						type: 'layout',
+						cells: [
+							{ id: ids[1], size: [1, 1] },
+							{ id: ids[2], size: [1, 1] },
+						],
+						arrangement: 'row',
+						duration: 0,
+					},
+				],
+			},
+		])
+
+		const tour = viewer.el.bundleTours?.find((t) => t.id === 't-grid-full')
+		expect(tour).toBeDefined()
+		viewer.el.state.tour.set(tour)
+
+		// Step 1 focuses ids[0] and opens its marker popup
+		await waitFor(() => grid.$focussed?.id === ids[0], 3000, 'step 1 focuses tile 0')
+		await waitFor(
+			() => viewer.el.querySelector('micrio-marker-popup')?.textContent?.includes('Portrait Intro') ?? false,
+			4000,
+			'step 1 marker popup',
+		)
+
+		// Step 2 focuses ids[1] with transition and opens its marker popup
+		tour?.next?.()
+		await waitFor(() => grid.$focussed?.id === ids[1], 3000, 'step 2 focuses tile 1')
+		await waitFor(
+			() => viewer.el.querySelector('micrio-marker-popup')?.textContent?.includes('Mill Detail') ?? false,
+			4000,
+			'step 2 marker popup',
+		)
+
+		// Step 3 (`gridView: true`) returns to Grid view, runs `eff-mid-tour-pair`, and opens popup
+		tour?.next?.()
+		await waitFor(() => grid.$focussed === undefined && layoutIds(grid).length === 2, 4000, 'step 3 gridView effect')
+		expect(layoutIds(grid)).toEqual([ids[1], ids[2]])
+		await waitFor(
+			() => viewer.el.querySelector('micrio-marker-popup')?.textContent?.includes('Side-by-Side Comparison') ?? false,
+			4000,
+			'step 3 gridView marker popup',
+		)
+
+		// Stopping the tour cleans up `_markersShown`
+		viewer.el.state.tour.set(undefined)
+		await settleFrames(2)
+		expect(get(grid._markersShown)).toEqual([])
+		viewer.destroy()
+	})
 })

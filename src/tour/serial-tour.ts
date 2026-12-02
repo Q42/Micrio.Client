@@ -277,7 +277,31 @@ class MicrioSerialTour extends MicrioElement<SerialTourProps> {
 			}
 		}
 
-		if (si.micrioId && micrio.$current?.id !== si.micrioId) {
+		const activeGrid = micrio.gallery?.grid
+		const gridImg = activeGrid && si.micrioId ? activeGrid.getImage(si.micrioId) : undefined
+		if (activeGrid && gridImg) {
+			const stayInGrid = Boolean(
+				si.gridView ||
+				marker?.data?._meta?.gridView ||
+				marker?.data?._meta?.gridAction ||
+				marker?.data?.gridEffect !== undefined,
+			)
+			if (!stayInGrid && activeGrid.$focussed !== gridImg) {
+				if (this.#props.tour?.zoomOutBeforeTransition) {
+					await zoomOutBeforePageTransition(micrio, this.#props.tour, si.micrioId)
+					if (signal.aborted || !this.isConnected || this.#machine?.$state.runId !== runId) {
+						return
+					}
+				}
+				await activeGrid.gridFocus(gridImg, {
+					view: startView,
+					transition: marker?.data?.gridTourTransition,
+				})
+				if (signal.aborted || !this.isConnected || this.#machine?.$state.runId !== runId) {
+					return
+				}
+			}
+		} else if (si.micrioId && micrio.$current?.id !== si.micrioId) {
 			if (this.#props.tour?.zoomOutBeforeTransition) {
 				await zoomOutBeforePageTransition(micrio, this.#props.tour, si.micrioId)
 				if (signal.aborted || !this.isConnected || this.#machine?.$state.runId !== runId) {
