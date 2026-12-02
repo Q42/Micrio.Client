@@ -478,7 +478,7 @@ export namespace ImageData {
 		/** Localized button title */
 		i18nTitle: { [key: string]: string }
 		/** Button action type */
-		type: 'close' | 'marker' | 'mtour' | 'vtour' | 'link'
+		type: 'close' | 'marker' | 'mtour' | 'vtour' | 'gridEffect' | 'link'
 		/** The action value */
 		action?: string
 		/** Link opens in net tab */

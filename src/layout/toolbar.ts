@@ -220,7 +220,7 @@ class MicrioToolbar extends MicrioElement {
 
 		if (hasVideoTours) {
 			addTourMenu('video-tours', hasBothTourTypes ? $i18n._videoTours : $i18n._tours, videoTours, (t) => {
-				if (originalId !== undefined && micrio.$current !== undefined && micrio.$current.id !== originalId) {
+				if (originalId && micrio.$current !== undefined && micrio.$current.id !== originalId) {
 					void micrio.open(originalId)
 				}
 				micrioState.tour.set(t)

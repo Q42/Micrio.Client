@@ -166,6 +166,12 @@ export interface GridOptions {
 	tours?: Record<number, Models.ImageData.VideoTour[]>
 	/** Marker tours, attached to the first image's data. */
 	markerTours?: Models.ImageData.MarkerTour[]
+	/** Bundle-level hoisted marker tours (simulating `bundle.json?v=7+`). */
+	bundleTours?: (ids: string[]) => Models.ImageData.MarkerTour[]
+	/** Custom menu/welcome pages, attached to the first image's data. */
+	pages?: Models.ImageData.Menu[]
+	/** Per-image settings overrides (e.g. `start` on image 0). */
+	imageSettings?: Record<number, Partial<Models.ImageInfo.Settings>>
 	/** Fail the archive request, so the gallery has no images. */
 	brokenArchive?: boolean
 	/** Leave the archive index out of the body, so the album has no images. */
@@ -207,11 +213,12 @@ export function gridFixture(opts: GridOptions = {}): GridFixture {
 	const images: Models.ImageBundle.BundleImage[] = ids.map((id, i) => ({
 		id,
 		info: { ...baseInfo(id, { isWebP: true, isDeepZoom: false }), albumId },
-		settings: { gallery: { archive: archiveId } },
+		settings: { gallery: { archive: archiveId }, ...opts.imageSettings?.[i] },
 		data: {
 			markers: opts.withIds?.(ids)[i] ?? opts.markers?.[i] ?? [],
 			...(opts.tours?.[i] ? { tours: opts.tours[i] } : {}),
 			...(i === 0 && opts.markerTours ? { markerTours: opts.markerTours } : {}),
+			...(i === 0 && opts.pages ? { pages: opts.pages } : {}),
 		},
 	}))
 
@@ -246,9 +253,15 @@ export function gridFixture(opts: GridOptions = {}): GridFixture {
 		opts.missingIndex ? [] : [{ name: indexPath, data: new TextEncoder().encode(JSON.stringify(index)) }],
 	)
 
+	const hoistedTours = opts.bundleTours?.(ids)
 	// The archive *file* lives under `g/`, which is how `Gallery._fromAlbum` loads it; the
 	// index entry inside it is keyed by bare name (see above).
-	return { bundle: { images, album }, ids, archiveId: `g/${archiveId}`, mdp }
+	return {
+		bundle: { images, album, ...(hoistedTours?.length ? { tours: hoistedTours } : {}) },
+		ids,
+		archiveId: `g/${archiveId}`,
+		mdp,
+	}
 }
 
 /**

@@ -239,10 +239,25 @@ export class MicrioMain extends MicrioElement<MainProps> {
 				}
 
 				const d = c.$data
-				if (d && this.#didStart.indexOf(c.id) < 0) {
-					this.#didStart.push(c.id)
+				const galleryId = c.$settings.gallery?.id
+				const startKey = c.id || (galleryId ? `__gallery__:${galleryId}` : '__gallery__')
+				if (d && this.#didStart.indexOf(startKey) < 0) {
 					const autoStart = c.$settings.start
-					if (autoStart) {
+					const galleryHost = micrio.gallery?.hostImage
+					let galleryStartKey: string | undefined
+					if (galleryHost) {
+						const hostGalleryId = galleryHost.$settings.gallery?.id
+						galleryStartKey = hostGalleryId ? `__gallery__:${hostGalleryId}` : '__gallery__'
+					}
+					const inheritedFromGallery =
+						Boolean(c.id) &&
+						Boolean(autoStart) &&
+						galleryStartKey !== undefined &&
+						this.#didStart.includes(galleryStartKey) &&
+						galleryHost?.$settings.start?.type === autoStart?.type &&
+						galleryHost?.$settings.start?.id === autoStart?.id
+					this.#didStart.push(startKey)
+					if (autoStart && !inheritedFromGallery) {
 						void tick()
 							.then(tick)
 							.then(() => {
@@ -251,12 +266,17 @@ export class MicrioMain extends MicrioElement<MainProps> {
 								}
 								switch (autoStart.type) {
 									case 'marker': {
+										if (c.id === '' && micrio.gallery?._openMarker(autoStart.id)) {
+											break
+										}
 										c.state.marker.set(autoStart.id)
 										break
 									}
 									case 'markerTour': {
-										const mt = d.markerTours?.find((t) => t.id === autoStart.id)
+										const mt = (micrio.bundleTours ?? []).concat(d.markerTours ?? []).find((t) => t.id === autoStart.id)
 										if (mt) {
+											mt.initialStep = 0
+											mt.currentStep = 0
 											micrio.state.tour.set(mt)
 										}
 										break

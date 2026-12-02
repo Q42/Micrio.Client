@@ -182,15 +182,35 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 					const data = micrio.$current?.$data
 					switch (button.type) {
 						case 'marker': {
+							if (!button.action) {
+								break
+							}
+							if (micrio.$current?.id === '' && micrio.gallery?._openMarker(button.action)) {
+								break
+							}
 							micrio.$current?.state.marker.set(button.action)
 							break
 						}
 						case 'mtour': {
-							micrio.state.tour.set(data?.markerTours?.find((t) => t.id === button.action))
+							const mt = (micrio.bundleTours ?? []).concat(data?.markerTours ?? []).find((t) => t.id === button.action)
+							if (mt) {
+								mt.initialStep = 0
+								mt.currentStep = 0
+								micrio.state.tour.set(mt)
+							}
 							break
 						}
 						case 'vtour': {
-							micrio.state.tour.set(data?.tours?.find((t) => t.id === button.action))
+							const vt = data?.tours?.find((t) => t.id === button.action)
+							if (vt) {
+								micrio.state.tour.set(vt)
+							}
+							break
+						}
+						case 'gridEffect': {
+							if (button.action && micrio.gallery?.grid) {
+								void micrio.gallery.grid.runEffect(button.action).catch(() => {})
+							}
 							break
 						}
 					}

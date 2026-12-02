@@ -97,11 +97,15 @@ class MicrioMenu extends MicrioElement<MenuProps> {
 				action()
 			}
 		} else if (menu.markerId) {
+			const targetMarkerId = menu.markerId
 			this.#action = () => {
 				if (originalId && micrio.$current?.id !== originalId) {
 					void micrio.open(originalId)
 				}
-				micrio.$current?.state.marker.set(menu.markerId)
+				if (micrio.$current?.id === '' && micrio.gallery?._openMarker(targetMarkerId)) {
+					return
+				}
+				micrio.$current?.state.marker.set(targetMarkerId)
 			}
 		} else if (
 			cultureData?.content ||

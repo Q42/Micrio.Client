@@ -5,6 +5,7 @@ import { cellButton, layoutIds, settleFrames } from '../../helpers/grid'
 import { marker } from '../../fixtures/bundles'
 import type { Viewer } from '../../helpers/viewer'
 import { waitFor } from '../../helpers/viewer'
+import { get } from '$core/store'
 import type { Models } from '$types/models'
 
 afterEach(() => {
@@ -327,6 +328,147 @@ describe('grid effects', () => {
 		// The layout entry on image 0 must prefer the clicked marker's view (`boatView2`) over `boatView1`
 		const entry0 = grid.getLayout().find((e) => e.id === ids[0])
 		expect(entry0 && 'view' in entry0 ? entry0.view : undefined).toEqual(boatView2)
+		viewer.destroy()
+	})
+
+	it('surfaces toolbar pages, hoisted cross-image marker tours, and video tours in Grid overview', async () => {
+		const { viewer } = await openGrid(
+			fast({
+				markers: {
+					0: [marker('m-lead', { view: [0.1, 0.1, 0.4, 0.4] })],
+					1: [marker('m-next', { view: [0.2, 0.2, 0.4, 0.4] })],
+				},
+				bundleTours: (ids) => [
+					{
+						id: 't-cross',
+						i18n: { en: { title: 'Cross-Image Tour' } },
+						steps: [`m-lead,${ids[0]}`, `m-next,${ids[1]}`],
+						stepInfo: [
+							{ markerId: 'm-lead', micrioId: ids[0] ?? '', duration: 0 },
+							{ markerId: 'm-next', micrioId: ids[1] ?? '', duration: 0 },
+						],
+						initialStep: 0,
+					},
+				],
+				tours: {
+					0: [
+						{
+							id: 'vt-grid',
+							i18n: { en: { title: 'Grid Showcase', duration: 10, timeline: [], events: [] } },
+						},
+					],
+				},
+				pages: [
+					{
+						id: 'p-about',
+						i18n: { en: { title: 'About Exhibition', content: '<p>Curatorial intro</p>' } },
+					},
+				],
+			}),
+		)
+
+		const toolbar = viewer.el.querySelector('micrio-toolbar')
+		expect(toolbar).not.toBeNull()
+		await waitFor(
+			() => Boolean(toolbar?.querySelector('micrio-menu[data-title="about exhibition"]')),
+			3000,
+			'about page in grid toolbar',
+		)
+		expect(toolbar?.querySelector('micrio-menu[data-title="cross-image tour"]')).not.toBeNull()
+		expect(toolbar?.querySelector('micrio-menu[data-title="grid showcase"]')).not.toBeNull()
+		viewer.destroy()
+	})
+
+	it('auto-opens a Grid welcome screen and executes close, mtour, and gridEffect CTA buttons', async () => {
+		const { viewer, grid, ids } = await openGrid(
+			fast({
+				markers: {
+					0: [marker('m-start', { view: [0.1, 0.1, 0.4, 0.4] })],
+					1: [marker('m-second', { view: [0.2, 0.2, 0.4, 0.4] })],
+				},
+				bundleTours: (gridIds) => [
+					{
+						id: 't-welcome',
+						i18n: { en: { title: 'Guided Journey' } },
+						steps: [`m-start,${gridIds[0]}`, `m-second,${gridIds[1]}`],
+						stepInfo: [
+							{ markerId: 'm-start', micrioId: gridIds[0] ?? '', duration: 0 },
+							{ markerId: 'm-second', micrioId: gridIds[1] ?? '', duration: 0 },
+						],
+						initialStep: 0,
+					},
+				],
+				pages: [
+					{
+						id: 'p-welcome',
+						i18n: { en: { title: 'Welcome', content: '<p>Choose your path</p>' } },
+						buttons: [
+							{ i18nTitle: { en: 'Explore Freely' }, type: 'close' },
+							{ i18nTitle: { en: 'Start Tour' }, type: 'mtour', action: 't-welcome' },
+							{ i18nTitle: { en: 'Compare Pair' }, type: 'gridEffect', action: 'eff-pair' },
+						],
+					},
+				],
+				imageSettings: {
+					0: { start: { type: 'page', id: 'p-welcome' } },
+				},
+			}),
+		)
+
+		grid.setEffects([
+			{
+				id: 'eff-pair',
+				name: 'Compare Pair',
+				steps: [
+					{
+						type: 'layout',
+						cells: [
+							{ id: ids[0], size: [1, 1] },
+							{ id: ids[1], size: [1, 1] },
+						],
+						arrangement: 'row',
+						duration: 0,
+					},
+				],
+			},
+		])
+
+		// Welcome screen auto-opens on Grid load
+		await waitFor(
+			() => {
+				const pop = get(viewer.el.state.popover)
+				return Boolean(pop && 'contentPage' in pop && pop.contentPage?.id === 'p-welcome')
+			},
+			3000,
+			'welcome popover on grid load',
+		)
+
+		const findCta = (label: string) =>
+			Array.from(viewer.el.querySelectorAll('micrio-popover menu.right button')).find(
+				(b) => b.textContent?.trim() === label,
+			) as HTMLButtonElement | undefined
+
+		// 1. Click "Compare Pair" (`gridEffect`)
+		await waitFor(() => Boolean(findCta('Compare Pair')), 3000, 'Compare Pair CTA rendered')
+		findCta('Compare Pair')?.click()
+		await waitFor(() => layoutIds(grid).length === 2, 3000, 'gridEffect CTA button')
+		expect(layoutIds(grid)).toEqual([ids[0], ids[1]])
+
+		// 2. Re-open welcome page and click "Start Tour" (`mtour`)
+		const welcomePage = viewer.el.$current?.$data?.pages?.find((p) => p.id === 'p-welcome')
+		expect(welcomePage).toBeDefined()
+		viewer.el.state.popover.set({ contentPage: welcomePage })
+		await waitFor(() => Boolean(findCta('Start Tour')), 3000, 'reopened welcome screen')
+		findCta('Start Tour')?.click()
+		await waitFor(() => viewer.el.state.$tour?.id === 't-welcome', 3000, 'mtour CTA button')
+
+		// Stop tour, focus lead tile, and confirm welcome screen does NOT re-trigger
+		viewer.el.state.tour.set(undefined)
+		await settleFrames(2)
+		const lead = grid.getImage(ids[0] ?? '')
+		await grid.gridFocus(lead, { duration: 0 })
+		await settleFrames(3)
+		expect(get(viewer.el.state.popover)).toBeUndefined()
 		viewer.destroy()
 	})
 })

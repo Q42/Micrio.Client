@@ -424,7 +424,7 @@ export class MicrioImage {
 		micrio.events._dispatch('pre-info', i)
 
 		// Bundle data
-		if ((!this._noImage || this._isOmni) && !s?.skipMeta && bundle.data) {
+		if ((!this._noImage || this._isOmni || Boolean(s?.gallery)) && !s?.skipMeta && bundle.data) {
 			// Fired before the data is read, mirroring `pre-info`: the detail is the same object
 			// the store is about to hold, so a host handler can still alter its contents.
 			micrio.events._dispatch('pre-data', { [this.id]: bundle.data })

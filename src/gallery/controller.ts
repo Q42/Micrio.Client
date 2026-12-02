@@ -131,6 +131,88 @@ function toIIIFCanvasBody(value: unknown): IIIFCanvasBody | undefined {
 	}
 }
 
+/**
+ * Collects and enriches marker tours authored on any item in a gallery/bundle
+ * (merging optional hoisted bundle tours and deduplicating by tour ID).
+ */
+function collectGalleryMarkerTours(
+	items: readonly { id: string; data?: Models.ImageData.ImageData }[],
+	extraTours?: readonly Models.ImageData.MarkerTour[],
+): Models.ImageData.MarkerTour[] {
+	const dataById = new Map<string, Models.ImageData.ImageData>()
+	for (const item of items) {
+		if (item.id && item.data) {
+			dataById.set(item.id, item.data)
+		}
+	}
+	const seen = new Set<string>()
+	const collected: Models.ImageData.MarkerTour[] = []
+	const pushTour = (tour: Models.ImageData.MarkerTour): void => {
+		if (tour.id) {
+			if (seen.has(tour.id)) {
+				return
+			}
+			seen.add(tour.id)
+		}
+		collected.push(tour)
+	}
+	for (const extra of extraTours ?? []) {
+		if (extra.steps?.length) {
+			pushTour(extra)
+		}
+	}
+	for (const item of items) {
+		const ownerId = item.id
+		for (const rawTour of item.data?.markerTours ?? []) {
+			if (!rawTour.steps?.length) {
+				continue
+			}
+			if (rawTour.stepInfo?.length) {
+				pushTour(rawTour)
+				continue
+			}
+			let chapter = -1
+			const stepInfo: Models.ImageData.MarkerTourStepInfo[] = []
+			const normalizedSteps: string[] = []
+			for (const s of rawTour.steps) {
+				const [markerId, rawImgId] = s.split(',')
+				const micrioId = rawImgId || ownerId
+				const marker =
+					dataById.get(micrioId)?.markers?.find((m) => m.id === markerId) ??
+					DataLoader._getBundleImageSync(micrioId)?.data?.markers?.find((m) => m.id === markerId)
+				if (!marker) {
+					continue
+				}
+				const anyLang = marker.i18n ? Object.values(marker.i18n)[0] : undefined
+				if (anyLang?.title) {
+					chapter = stepInfo.length
+				}
+				const vtLang = marker.videoTour?.i18n ? Object.values(marker.videoTour.i18n)[0] : undefined
+				const duration = vtLang?.duration ?? anyLang?.audio?.duration ?? 0
+				normalizedSteps.push(`${markerId},${micrioId}`)
+				stepInfo.push({
+					markerId,
+					micrioId,
+					duration,
+					startView: marker.view,
+					gridView: Boolean(marker.data?._meta?.gridView || marker.data?._meta?.gridAction),
+					chapter,
+				})
+			}
+			if (stepInfo.length > 0) {
+				pushTour({
+					...rawTour,
+					steps: normalizedSteps,
+					stepInfo,
+					duration: stepInfo.reduce((sum, si) => sum + (si.duration || 0), 0),
+					initialStep: 0,
+				})
+			}
+		}
+	}
+	return collected
+}
+
 /** Manages a collection of gallery images with navigation (swipe, switch, grid, album). */
 export class Gallery {
 	/** @internal */
@@ -206,7 +288,7 @@ export class Gallery {
 		}
 
 		this._images = items.map((info, i) => {
-			const bundle = bundles?.[i]
+			const bundle = bundles?.[i] ?? DataLoader._getBundleImageSync(info.id)
 			const imageSettings = { ...config.settings }
 			if (bundle?.settings) {
 				Object.assign(imageSettings, bundle.settings)
@@ -224,7 +306,7 @@ export class Gallery {
 			}
 
 			const opts: Partial<MicrioImage['opts']> = {}
-			const data = bundle?.data ?? DataLoader._getBundleImageSync(info.id)?.data
+			const data = bundle?.data
 
 			if (isSwitch) {
 				opts.isEmbed = true
@@ -578,6 +660,67 @@ export class Gallery {
 			Object.assign(gallerySettings, this._config.settings)
 		}
 
+		// Surface album-level storytelling (tours, custom menu pages, welcome screen) on the
+		// synthetic gallery host (`id === ''`) so `<micrio-toolbar>`, `<micrio-main>`, and
+		// `<micrio-popover>` work seamlessly in Grid/Album views.
+		// `micrio.bundleTours` is already populated by `MicrioImage` construction when a
+		// published bundle carries hoisted `tours`; merge any per-item `markerTours` alongside it.
+		const extraTours =
+			micrio.bundleTours ?? (this._config.startId ? DataLoader._getBundleTours(this._config.startId) : undefined)
+		const collectedTours = collectGalleryMarkerTours(
+			this._images.map((img) => ({ id: img.id, data: img.$data })),
+			extraTours,
+		)
+		if (collectedTours.length > 0) {
+			micrio.bundleTours = collectedTours
+		}
+
+		const leadImage = this._images[0]
+		const pages = leadImage?.$data?.pages?.length
+			? leadImage.$data.pages
+			: this._images.find((img) => img.$data?.pages?.length)?.$data?.pages
+		const seenVideoTours = new Set<string>()
+		const videoTours: Models.ImageData.VideoTour[] = []
+		const revision: Record<string, number> = {}
+		for (const img of this._images) {
+			const d = img.$data
+			if (!d) {
+				continue
+			}
+			for (const vt of d.tours ?? []) {
+				if (vt.id && seenVideoTours.has(vt.id)) {
+					continue
+				}
+				if (vt.id) {
+					seenVideoTours.add(vt.id)
+				}
+				videoTours.push(vt)
+			}
+			if (d.revision) {
+				for (const [lang, ts] of Object.entries(d.revision)) {
+					if (typeof ts === 'number' && (revision[lang] === undefined || ts > revision[lang])) {
+						revision[lang] = ts
+					}
+				}
+			}
+		}
+		const hostData: Models.ImageData.ImageData | undefined =
+			pages?.length || videoTours.length > 0 || collectedTours.length > 0 || Object.keys(revision).length > 0
+				? {
+						...(Object.keys(revision).length > 0 ? { revision } : {}),
+						...(pages?.length ? { pages } : {}),
+						...(videoTours.length > 0 ? { tours: videoTours } : {}),
+					}
+				: undefined
+
+		if (!gallerySettings.start) {
+			const inheritedStart =
+				leadImage?.$settings?.start ?? this._images.find((img) => img.$settings?.start)?.$settings?.start
+			if (inheritedStart) {
+				gallerySettings.start = inheritedStart
+			}
+		}
+
 		const path = DataLoader._getOrganisation()?.baseUrl ?? BASEPATH_V5
 
 		await micrio.open(
@@ -591,6 +734,7 @@ export class Gallery {
 					height: isSwitch ? this.#containerHeight : micrio.offsetHeight * micrio.canvas.getRatio(),
 				},
 				settings: gallerySettings,
+				...(hostData ? { data: hostData } : {}),
 			},
 			{
 				gallery: this,
@@ -636,6 +780,22 @@ export class Gallery {
 				await focused.camera.flyToFullView()
 			}
 		}
+	}
+
+	/** @internal Opens a marker owned by a child image (focusing its tile first in Grid view). */
+	_openMarker(markerId: string): boolean {
+		const owner = this._images.find((img) => img.$data?.markers?.some((m) => m.id === markerId))
+		if (!owner) {
+			return false
+		}
+		if (this.grid) {
+			void this.grid.gridFocus(owner).then(() => {
+				owner.state.marker.set(markerId)
+			})
+		} else {
+			owner.state.marker.set(markerId)
+		}
+		return true
 	}
 
 	gotoId = (id: string): Promise<MicrioImage | undefined> => this.goto(this._images.findIndex((i) => i.id === id))
