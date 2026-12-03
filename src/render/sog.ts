@@ -118,11 +118,11 @@ const imageBaseHost = (image: MicrioImage): string => {
 	}
 }
 
-/** The release URI of a SOG capture: <image base host>/<id>/sog/<name>-<timestamp>.sog.bin. */
+/** The release URI of a SOG capture: <image base host>/<tilesId || id>/sog/<name>-<timestamp>.sog.bin. */
 const sogUrl = (image: MicrioImage, sog: Models.ImageInfo.SogInfo): string =>
-	`${imageBaseHost(image)}/${encodeURIComponent(image.id)}/sog/${encodeURIComponent(sog.name)}-${sog.timestamp}.sog.bin`
+	`${imageBaseHost(image)}/${encodeURIComponent(image.$info.tilesId || image.id)}/sog/${encodeURIComponent(sog.name)}-${sog.timestamp}.sog.bin`
 
-/** True when this bundle should use the SOG viewer, alone or as the hybrid overlay. */
+/** True when this bundle should use the SOG viewer, alone or as the hybrid overlay. @internal */
 export const isSogBundle = (micrio: HTMLMicrioElement, bundle: Models.ImageBundle.BundleImage): boolean => {
 	if (!prefersSog(micrio) && !wantsSogHybrid(micrio)) {
 		return false
@@ -137,6 +137,7 @@ export const isSogBundle = (micrio: HTMLMicrioElement, bundle: Models.ImageBundl
  * the nearest photographed frame and the SOG drops behind the photo, filling
  * the target tiles that are still loading. `data-prefer-sog` keeps forcing the
  * SOG-only renderer, so it wins when both are set.
+ * @internal
  */
 export const isSogHybrid = (micrio: HTMLMicrioElement): boolean => !prefersSog(micrio) && wantsSogHybrid(micrio)
 
@@ -218,6 +219,8 @@ export class SogRenderer {
 
 	/** True when the SOG is a transparent overlay above the photograph. */
 	#hybrid = false
+	/** True when non-hybrid SOG rendered directly on `micrio.canvas.element` (tainting its context). */
+	#claimedPhotoCanvas = false
 	/** The overlay canvas; also the mask source. */
 	#overlay: HTMLCanvasElement | undefined
 	/** Downscaled copy of the overlay, uploaded as the photo mask. */
@@ -319,14 +322,18 @@ export class SogRenderer {
 		this.#controller = controller
 		this.#image = image
 		this.#hybrid = this.#micrio._engine._sogHybrid
+		// If Micrio's WebGL context already owns `micrio.canvas.element` (e.g. after switching
+		// from Tiles or hybrid SOG+Tiles to SOG-only), hand PlayCanvas a fresh overlay canvas so
+		// WebGPU/WebGL context creation doesn't collide with Micrio's existing WebGL2 context.
+		const useOverlay = this.#hybrid || Boolean(this.#micrio._webgl?.gl)
+		if (useOverlay) {
+			this.#setPhotoHidden(true)
+			this.#micrio._webgl._clear()
+		}
 		if (this.#hybrid) {
 			// The tile layer (with its photograph background) must not show while
 			// the SOG is still loading; it is revealed once the mask is applied.
 			this.#micrio._engine._sogSettled = false
-			this.#setPhotoHidden(true)
-			// A previous image may still be in the shared canvas; the new alpha
-			// mask would otherwise clip its pixels into the new silhouette.
-			this.#micrio._webgl._clear()
 		}
 
 		const { omni } = image.$settings
@@ -355,9 +362,12 @@ export class SogRenderer {
 			return
 		}
 
-		const canvas = this.#hybrid ? this.#createOverlay() : this.#micrio.canvas.element
+		const canvas = useOverlay ? this.#createOverlay() : this.#micrio.canvas.element
+		if (!useOverlay) {
+			this.#claimedPhotoCanvas = true
+		}
 		const remoteUrl = sogUrl(image, sog)
-		const filename = `${image.id}/${sog.name}-${sog.timestamp}.sog`
+		const filename = `${image.$info.tilesId || image.id}/${sog.name}-${sog.timestamp}.sog`
 		this.#setProgress(0.05)
 
 		let objectUrl: string | undefined
@@ -414,23 +424,29 @@ export class SogRenderer {
 				clear.a = 0
 			}
 			if (viewer.canvas !== canvas) {
+				canvas.remove()
 				this.#overlay = viewer.canvas
+				viewer.canvas.className = 'micrio micrio-sog'
 				if (!viewer.canvas.parentNode) {
 					const photo = this.#micrio.canvas.element
 					photo.parentNode?.insertBefore(viewer.canvas, photo.nextSibling)
 				}
 			}
+		} else if (useOverlay) {
+			if (viewer.canvas !== canvas) {
+				canvas.remove()
+				this.#overlay = viewer.canvas
+				viewer.canvas.className = 'micrio micrio-sog'
+				if (!viewer.canvas.parentNode) {
+					const photo = this.#micrio.canvas.element
+					photo.parentNode?.insertBefore(viewer.canvas, photo.nextSibling)
+				}
+			}
+			this.#show()
 		} else if (viewer.canvas !== canvas) {
 			// The viewer replaces the canvas when WebGPU claims it and then falls back
 			// to WebGL2. The page and Micrio's input hooks have to follow that.
-			const { events } = this.#micrio
-			const wasEnabled = events.$enabled
-			events.unhook()
-			this.#micrio.canvas._adoptElement(viewer.canvas)
-			events._el = viewer.canvas
-			if (wasEnabled) {
-				events.hook()
-			}
+			this.#swapPhotoCanvas(viewer.canvas)
 		}
 
 		this.#viewer = viewer
@@ -599,6 +615,10 @@ export class SogRenderer {
 	#fallbackToPhoto(): void {
 		this.#setPhotoHidden(false)
 		const engine = this.#micrio._engine
+		if (!this.#hybrid) {
+			engine._sog = false
+			engine._sogHybrid = false
+		}
 		engine._sogSettled = true
 		engine._progress = 0
 		engine._toDrawTotal = 0
@@ -930,6 +950,7 @@ export class SogRenderer {
 		globalThis.removeEventListener('pointerup', this.#onGesturePointerUp, true)
 		globalThis.removeEventListener('pointercancel', this.#onGesturePointerUp, true)
 		this.#micrio.removeEventListener('draw', this.#onDraw)
+		const hadViewer = Boolean(this.#viewer)
 		this.#viewer?.dispose()
 		this.#viewer = undefined
 		this.#image = undefined
@@ -939,6 +960,28 @@ export class SogRenderer {
 			this.#micrio._engine._sogSettled = true
 		}
 		this.#dropOverlay()
+		// If SOG-only mode ran directly on `micrio.canvas.element` (which now holds a
+		// disposed WebGPU/WebGL context), swap in a fresh canvas so a subsequent Tiles or
+		// hybrid open can cleanly create Micrio's WebGL2 context.
+		if (this.#claimedPhotoCanvas && hadViewer && !this.#micrio._webgl?.gl) {
+			const fresh = createElement('canvas', { className: 'micrio' })
+			const prev = this.#micrio.canvas.element
+			if (prev.parentNode) {
+				prev.replaceWith(fresh)
+			}
+			this.#swapPhotoCanvas(fresh)
+		}
+		if (this.#scratch) {
+			this.#scratch.width = 0
+			this.#scratch.height = 0
+			this.#scratch = undefined
+		}
+		if (this.#probe) {
+			this.#probe.width = 0
+			this.#probe.height = 0
+			this.#probe = undefined
+		}
+		this.#claimedPhotoCanvas = false
 		this.#setPhotoHidden(false)
 		this.#hybrid = false
 		this.#maskReady = false
@@ -951,5 +994,17 @@ export class SogRenderer {
 		this.#gesturePointers.clear()
 		this.#settling = false
 		this.#captureRetries = 0
+	}
+
+	/** Swaps the photo canvas element while keeping resize/input hooks attached. */
+	#swapPhotoCanvas(next: HTMLCanvasElement): void {
+		const { events } = this.#micrio
+		const wasEnabled = events.$enabled
+		events.unhook()
+		this.#micrio.canvas._adoptElement(next)
+		events._el = next
+		if (wasEnabled) {
+			events.hook()
+		}
 	}
 }

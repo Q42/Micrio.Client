@@ -27,13 +27,11 @@ describe('book3d album — taking over the viewer', () => {
 		book.viewer.destroy()
 	})
 
-	it('reports the same page count as the book viewer', async () => {
-		// The gallery used to lay a book3d album out cover-then-spreads from
-		// index 1 ([0],[1,2],[3] = 3 pages) while the book pairs [0],[1,2] = 2,
-		// so the album's last page was unreachable
+	it('reports the same page count as the book viewer (including the closed back cover)', async () => {
+		// 4 images → [0] (front cover), [1, 2] (spread), [3] (back cover) = 3 spreads
 		const book = await openBook({ count: 4 })
-		expect(bookAlbum(book.viewer.el)?.numPages).toBe(2)
-		expect(scrubberTicks(book.viewer.el)).toHaveLength(2)
+		expect(bookAlbum(book.viewer.el)?.numPages).toBe(3)
+		expect(scrubberTicks(book.viewer.el)).toHaveLength(3)
 		book.viewer.destroy()
 	})
 

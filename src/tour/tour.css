@@ -6,7 +6,6 @@ micrio-tour > aside.marker-tour {
 }
 
 aside.marker-tour {
-	display: block;
 	position: absolute;
 	box-sizing: border-box;
 	display: flex;

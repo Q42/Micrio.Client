@@ -95,13 +95,13 @@ describe('uvToWorldPosition — mirrored back face', () => {
 describe('uvToWorldPosition — cover back face', () => {
 	const mesh = new CoverMesh(0, 2, 0.5, 0.02, 1, 1)
 
-	it('samples the cover back grid directly, without the single-grid mirroring', () => {
-		// Both faces map u to the same world x range (the cover's back grid has its
-		// own mirrored texture coordinates instead).
-		const front = uvToWorldPosition(mesh, 0.25, 0.5, 0)
+	it('samples the cover back grid mirrored in u to match CoverMesh texCoords', () => {
+		// CoverMesh assigns back-face texCoords as `u = 1 - col / (GRID_COLS - 1)`
+		// so u = 0.25 on the back face aligns with u = 0.75 on the front face.
+		const frontMirrored = uvToWorldPosition(mesh, 0.75, 0.5, 0)
 		const back = uvToWorldPosition(mesh, 0.25, 0.5, 1)
-		expect(back?._point._x).toBeCloseTo(front?._point._x ?? 0, 5)
-		expect(back?._tangentU._x).toBeCloseTo(front?._tangentU._x ?? 0, 5)
+		expect(back?._point._x).toBeCloseTo(frontMirrored?._point._x ?? 0, 5)
+		expect(back?._tangentU._x).toBeCloseTo(-(frontMirrored?._tangentU._x ?? 0), 5)
 	})
 
 	it('puts the cover back face one thickness below the front', () => {

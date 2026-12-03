@@ -130,6 +130,7 @@ export const markerTour = (
 		printChapters?: boolean
 		cannotClose?: boolean
 		noControls?: boolean
+		zoomOutBeforeTransition?: boolean
 		title?: string
 	} = {},
 ): Models.ImageData.MarkerTour => {
@@ -142,6 +143,7 @@ export const markerTour = (
 		printChapters,
 		cannotClose,
 		noControls,
+		zoomOutBeforeTransition,
 		title = 'Marker tour',
 	} = opts
 	const stepInfo =
@@ -163,6 +165,7 @@ export const markerTour = (
 		...(printChapters !== undefined ? { printChapters } : {}),
 		...(cannotClose !== undefined ? { cannotClose } : {}),
 		...(noControls !== undefined ? { noControls } : {}),
+		...(zoomOutBeforeTransition !== undefined ? { zoomOutBeforeTransition } : {}),
 	}
 }
 

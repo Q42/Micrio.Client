@@ -116,11 +116,12 @@ export function restoreArchiveXhr(): void {
 /**
  * Image ids that survive `decodeV5Id` with predictable flags.
  *
- * Ids of 6-7 characters are treated as v5, and `decodeV5Id` overwrites `is360`, `isWebP`
- * and `isPng` from a character inside the id: index `1 + (getIdVal(id[0]) % 6)`, which is
- * index 1 for a leading `A`. `N` there decodes to a value with WebP on, 360 off and no
- * deep-zoom flag, so these are plain non-360 raster images — what a grid fixture wants. The
- * leading `AN` is what matters; the trailing characters only have to be distinct.
+ * Ids of 6-7 characters are treated as v5, and `decodeV5Id` overwrites `is360`, `isWebP`,
+ * `isPng`, and `isBundle` from a character inside the id: index `1 + (getIdVal(id[0]) % 6)`,
+ * which is index 1 for a leading `A`. `e` there decodes to 4 (`0b000100`): WebP on, 360 off,
+ * no deep-zoom flag and no single-file bundle flag, so these are plain non-360 raster images
+ * — what a grid fixture wants. The leading `Ae` is what matters; the trailing characters
+ * only have to be distinct.
  *
  * A 7-character id leaves room for an image index plus a 3-character fixture tag, so every
  * fixture *must* pass a distinct `tag`. `DataLoader` caches bundles by image id and the shared
@@ -128,7 +129,7 @@ export function restoreArchiveXhr(): void {
  * test's album — and, worse, silently resolves its `info.albumId` while the current fixture
  * looks up its own album from the cache.
  */
-export const gridImageId = (n: number, tag: string) => `AN${n.toString().padStart(2, '0')}${tag}`
+export const gridImageId = (n: number, tag: string) => `Ae${n.toString().padStart(2, '0')}${tag}`
 
 /**
  * A unique 3-character fixture tag: a base-36 counter, so ids can never collide across calls
@@ -165,6 +166,12 @@ export interface GridOptions {
 	tours?: Record<number, Models.ImageData.VideoTour[]>
 	/** Marker tours, attached to the first image's data. */
 	markerTours?: Models.ImageData.MarkerTour[]
+	/** Bundle-level hoisted marker tours (simulating `bundle.json?v=7+`). */
+	bundleTours?: (ids: string[]) => Models.ImageData.MarkerTour[]
+	/** Custom menu/welcome pages, attached to the first image's data. */
+	pages?: Models.ImageData.Menu[]
+	/** Per-image settings overrides (e.g. `start` on image 0). */
+	imageSettings?: Record<number, Partial<Models.ImageInfo.Settings>>
 	/** Fail the archive request, so the gallery has no images. */
 	brokenArchive?: boolean
 	/** Leave the archive index out of the body, so the album has no images. */
@@ -206,11 +213,12 @@ export function gridFixture(opts: GridOptions = {}): GridFixture {
 	const images: Models.ImageBundle.BundleImage[] = ids.map((id, i) => ({
 		id,
 		info: { ...baseInfo(id, { isWebP: true, isDeepZoom: false }), albumId },
-		settings: { gallery: { archive: archiveId } },
+		settings: { gallery: { archive: archiveId }, ...opts.imageSettings?.[i] },
 		data: {
 			markers: opts.withIds?.(ids)[i] ?? opts.markers?.[i] ?? [],
 			...(opts.tours?.[i] ? { tours: opts.tours[i] } : {}),
 			...(i === 0 && opts.markerTours ? { markerTours: opts.markerTours } : {}),
+			...(i === 0 && opts.pages ? { pages: opts.pages } : {}),
 		},
 	}))
 
@@ -245,9 +253,15 @@ export function gridFixture(opts: GridOptions = {}): GridFixture {
 		opts.missingIndex ? [] : [{ name: indexPath, data: new TextEncoder().encode(JSON.stringify(index)) }],
 	)
 
+	const hoistedTours = opts.bundleTours?.(ids)
 	// The archive *file* lives under `g/`, which is how `Gallery._fromAlbum` loads it; the
 	// index entry inside it is keyed by bare name (see above).
-	return { bundle: { images, album }, ids, archiveId: `g/${archiveId}`, mdp }
+	return {
+		bundle: { images, album, ...(hoistedTours?.length ? { tours: hoistedTours } : {}) },
+		ids,
+		archiveId: `g/${archiveId}`,
+		mdp,
+	}
 }
 
 /**

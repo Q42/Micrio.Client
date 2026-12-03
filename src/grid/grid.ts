@@ -1,7 +1,7 @@
 import type { Models } from '$types/models'
 import type { HTMLMicrioElement } from '$core/element'
 
-import type { MicrioImage } from '$core/image'
+import { MicrioImage } from '$core/image'
 import { get, writable, type Unsubscriber, type Writable, tick } from '$core/store'
 import { Frame } from '$core/frame'
 import type { Gallery } from '$gallery/controller'
@@ -23,6 +23,7 @@ import {
 	transition,
 } from './transitions'
 import { handleAction, createTourEventHandler } from './action-handlers'
+import { executeGridEffect, isGridEffect } from './effects'
 import './grid.css'
 
 /** Props injected into a `<micrio-grid>` element by the gallery controller. */
@@ -47,9 +48,43 @@ export class Grid extends MicrioElement<GridProps> {
 		return this._images
 	}
 
+	/** Currently displayed {@link MicrioImage} tiles in the active grid layout. */
+	get currentImages(): readonly MicrioImage[] {
+		return this._current
+	}
+
 	/** Get a grid {@link MicrioImage} instance by its image ID, if it is part of this grid. */
 	getImage(id: string): MicrioImage | undefined {
 		return this._imageMap.get(id)
+	}
+
+	/**
+	 * Dynamically registers a new image bundle into this live grid without tearing down WebGL.
+	 * Idempotent: returns the existing {@link MicrioImage} if `bundle.id` is already tracked.
+	 */
+	addImage(bundle: Models.ImageBundle.BundleImage): MicrioImage {
+		const id = bundle.id || bundle.info.id
+		const existing = this._imageMap.get(id)
+		if (existing) {
+			return existing
+		}
+		const imageSettings: Partial<Models.ImageInfo.Settings> = {
+			...(this.#gallery._config.settings as Partial<Models.ImageInfo.Settings> | undefined),
+			...bundle.settings,
+		}
+		const img = new MicrioImage(
+			this.micrio._engine,
+			{
+				id,
+				info: { ...bundle.info, id },
+				settings: imageSettings,
+				data: bundle.data,
+			},
+			{ area: [this._images.length, 0, 1, 1] },
+		)
+		this.#gallery._images.push(img)
+		this.#trackImage(img)
+		return img
 	}
 
 	/** @internal */
@@ -57,6 +92,30 @@ export class Grid extends MicrioElement<GridProps> {
 
 	/** The full current layout as passed to `set()`, including empty placeholder cells */
 	#currentLayout: Models.Grid.GridEntry[] = []
+
+	/** Live override for named album Grid Effects (updated at runtime by the editor via `setEffects`). */
+	#customEffects: Models.Grid.GridEffect[] | undefined
+
+	/** Monotonic run token used to cancel an in-flight multi-step `runEffect()` when superseded. */
+	#effectRunId = 0
+
+	/** Tracks the currently open marker if it declared a `gridEffectOnClose` action. */
+	#markerWithCloseEffect: Models.ImageData.Marker | undefined
+
+	/** All named {@link Models.Grid.GridEffect} definitions available on this grid. */
+	get effects(): readonly Models.Grid.GridEffect[] {
+		return this.#customEffects ?? this.image?.$settings?.grid?.effects ?? this.#gallery?._config.grid?.effects ?? []
+	}
+
+	/** Replace the live list of named {@link Models.Grid.GridEffect} definitions without rebuilding WebGL. */
+	setEffects(effects: Models.Grid.GridEffect[]): void {
+		this.#customEffects = effects
+	}
+
+	/** Returns the current grid layout entries (including empty placeholders). */
+	getLayout(): readonly Models.Grid.GridEntry[] {
+		return this.#currentLayout
+	}
 
 	/** Explicit `z` overrides per image id, kept until another entry sets one or the image leaves the layout */
 	#zOverrides = new Map<string, number>()
@@ -85,7 +144,11 @@ export class Grid extends MicrioElement<GridProps> {
 	readonly _markersShown: Writable<MicrioImage[]> = writable<MicrioImage[]>([])
 
 	#history: Models.Grid.GridHistory[] = []
-	#depth: Writable<number> = writable<number>(0)
+
+	/** True when the grid has navigated away from its initial layout. @internal */
+	get _hasHistory(): boolean {
+		return this.#history.length > 0
+	}
 
 	/** @internal */
 	_aniDurationIn = 1
@@ -97,6 +160,12 @@ export class Grid extends MicrioElement<GridProps> {
 	#isHorizontal = false
 	/** The explicit `columns` option of the current layout, if any */
 	#currentColumns: number | undefined
+	/** The `cover` option of the current layout, if any */
+	#currentCover: boolean | undefined
+	/** The `scale` option of the current layout, if any */
+	#currentScale: number | undefined
+	/** Last measured `<micr-io>` host dimensions `[w, h]` for resize detection */
+	#lastHostSize: [number, number] | undefined
 	readonly #cellSizes = new Map<string, [number, number?]>()
 
 	/** @internal */
@@ -109,6 +178,8 @@ export class Grid extends MicrioElement<GridProps> {
 	#setId = 0
 	#timingFunction: Models.Camera.TimingFunction = 'ease'
 	#closeBtn!: HTMLElement
+	#resetBtn!: HTMLElement
+	#syncNavButtons: (() => void) | undefined
 
 	/** @internal */
 	static _handlingKeys = false
@@ -139,7 +210,7 @@ export class Grid extends MicrioElement<GridProps> {
 		}
 
 		const g = this.image.$settings?.grid
-		this._clickable = g?.clickable && ['focus', 'zoom'].includes(g.clickable) ? g.clickable : false
+		this._clickable = g?.clickable === 'focus' || g?.clickable === 'zoom' ? g.clickable : false
 		this._panZoom = g?.panZoom === 'cells' ? 'cells' : 'grid'
 		if (this._clickable !== false && this.image.$settings.hookKeys) {
 			this._addCleanup(hookGridKeys(this))
@@ -154,32 +225,104 @@ export class Grid extends MicrioElement<GridProps> {
 		// Hook before the first layout: a serial tour can pause while `set()` is still
 		// awaiting its transition, and an event listener installed afterwards drops it.
 		this.#hook()
-		this.set(this.#galleryGridImages, {
-			cover: this.image.$settings?.initType === 'cover',
-			duration: 0,
-		})
-			.then(() => {
-				this.micrio.events._dispatch('grid-load')
+		const initialFocus = g?.initialFocusId ? this._imageMap.get(g.initialFocusId) : undefined
+		const startEffectId = g?.startEffectId ?? this.#gallery._config.grid?.startEffectId
+		const startEffect = startEffectId ? this.effects.find((e) => e.id === startEffectId) : undefined
+		if (initialFocus) {
+			this._focussed.set(initialFocus)
+			this._markersShown.set([initialFocus])
+			this.set([{ id: initialFocus.id, size: [1], area: [0, 0, 1, 1] }], {
+				noBlur: true,
+				noHistory: true,
+				cover: this.image.$settings?.initType === 'cover',
+				duration: 0,
 			})
-			// A layout animation started during load is aborted by the next `set()`/teardown;
-			// that rejection is expected, so it must not surface as an unhandled one.
-			.catch(() => {})
+				.then(() => {
+					if (initialFocus.canvas) {
+						initialFocus.canvas.zIndex = Math.max(this.#zOverrides.get(initialFocus.id) ?? 3, 3)
+					}
+					this.#removeGrid()
+					this.micrio.current.set(initialFocus)
+					this.micrio.events._dispatch('grid-load')
+				})
+				.catch(() => {})
+		} else if (startEffect) {
+			const firstType = startEffect.steps[0]?.type
+			const needsSeed = firstType === 'flyTo' || firstType === 'resize' || firstType === 'back'
+			const runStart = async () => {
+				if (needsSeed) {
+					await this.set(this.#galleryGridImages, {
+						cover: this.image.$settings?.initType === 'cover',
+						duration: 0,
+						noHistory: true,
+					})
+				}
+				await this.runEffect(startEffect, { instant: true })
+				this.micrio.events._dispatch('grid-load')
+			}
+			runStart().catch(() => {})
+		} else {
+			this.set(this.#galleryGridImages, {
+				cover: this.image.$settings?.initType === 'cover',
+				duration: 0,
+			})
+				.then(() => {
+					this.micrio.events._dispatch('grid-load')
+				})
+				// A layout animation started during load is aborted by the next `set()`/teardown;
+				// that rejection is expected, so it must not surface as an unhandled one.
+				.catch(() => {})
+		}
 
 		this.#closeBtn = createElement('micrio-button', {
 			setProps: { type: 'close', onclick: () => this.back(), title: 'Close' },
 		})
+		this.#resetBtn = createElement('micrio-button', {
+			className: 'grid-reset',
+			setProps: {
+				type: 'close',
+				onclick: () => {
+					void this.reset().catch(() => {})
+				},
+				title: 'Reset grid',
+			},
+		})
 		this._addCleanup(() => {
 			this.#closeBtn.remove()
+			this.#resetBtn.remove()
+			this.#syncNavButtons = undefined
 		})
-		this._addCleanup(
-			this._focussed.subscribe((v) => {
-				if (v) {
+		if (!g?.noCloseButton) {
+			const syncCloseBtn = () => {
+				const editMode = get(this.micrio.editMode)
+				if (this.$focussed && !editMode) {
+					this.#resetBtn.remove()
 					this.append(this.#closeBtn)
 				} else {
 					this.#closeBtn.remove()
+					const isSubLayout =
+						!this.$focussed &&
+						this.#history.length > 0 &&
+						this._current.length > 1 &&
+						this._current.length < this._images.length
+					if (
+						isSubLayout &&
+						!editMode &&
+						this.micrio.state.$tour === undefined &&
+						get(this.micrio.state.popover) === undefined
+					) {
+						this.parentElement?.append(this.#resetBtn)
+					} else {
+						this.#resetBtn.remove()
+					}
 				}
-			}),
-		)
+			}
+			this.#syncNavButtons = syncCloseBtn
+			this._addCleanup(this._focussed.subscribe(syncCloseBtn))
+			this._addCleanup(this.micrio.editMode.subscribe(syncCloseBtn))
+			this._addCleanup(this.micrio.state.tour.subscribe(syncCloseBtn))
+			this._addCleanup(this.micrio.state.popover.subscribe(syncCloseBtn))
+		}
 
 		this.micrio.events._dispatch('grid-init', this)
 	}
@@ -188,7 +331,10 @@ export class Grid extends MicrioElement<GridProps> {
 	_onDestroy() {
 		// Bump the set id so an in-flight `in-from-id` readiness gate stops polling
 		// and never starts its deferred camera animations on the torn-down grid.
+		this.#inited = false
 		this.#setId++
+		this.#effectRunId++
+		this.#markerWithCloseEffect = undefined
 		this.#clearTimeouts()
 		// A serial tour pauses every grid camera; leaving the grid must not leave them paused.
 		for (const i of this._images) {
@@ -216,8 +362,32 @@ export class Grid extends MicrioElement<GridProps> {
 		// tiles, starting camera animations and scheduling timeouts on torn-down images.
 		this._addCleanup(
 			this.micrio.state.marker.subscribe((m) => {
+				if (get(this.micrio.editMode)) {
+					return
+				}
 				if (m && typeof m !== 'string') {
 					const d = m.data?._meta
+					const gridEffect = m.data?.gridEffect
+					const onClose = m.data?.gridEffectOnClose
+					this.#markerWithCloseEffect = onClose === 'back' || onClose === 'reset' ? m : undefined
+
+					if (gridEffect !== undefined) {
+						const sourceImageId =
+							this._images.find((i) => i.$data?.markers?.some((n) => n === m || n.id === m.id))?.id ??
+							this.$focussed?.id
+						void tick().then(() => {
+							if (get(this.micrio.editMode)) {
+								return
+							}
+							this.runEffect(gridEffect, {
+								sourceImageId,
+								sourceMarkerId: m.id,
+								focusTransition: m.data?.gridTourTransition,
+							}).catch(() => {})
+						})
+						return
+					}
+
 					const gs = d?.gridSize
 					if (gs !== undefined && gs !== '' && gs !== 0) {
 						// Resize the tile of the image carrying the marker. `enlarge` takes an
@@ -245,29 +415,66 @@ export class Grid extends MicrioElement<GridProps> {
 							this.action(name, a.join('|'), undefined, m.data?.gridTourTransition)
 						}
 					})
+				} else if (m === undefined && this.#markerWithCloseEffect !== undefined) {
+					const onClose = this.#markerWithCloseEffect.data?.gridEffectOnClose
+					this.#markerWithCloseEffect = undefined
+					if (onClose === 'back') {
+						this.back().catch(() => {})
+					} else if (onClose === 'reset') {
+						this.reset().catch(() => {})
+					}
 				}
 			}),
 		)
 
 		if (this._clickable !== false) {
 			this.addEventListener('click', (e) => {
+				if (get(this.micrio.editMode)) {
+					return
+				}
 				const { target } = e
 				this._clickCell(target instanceof HTMLElement ? target.dataset.id : undefined)
 			})
 
-			const placeOrRemove = (
-				t: MicrioImage | Models.ImageData.Marker | Models.ImageData.VideoTour | Models.ImageData.MarkerTour | undefined,
-			) => {
-				if (t !== undefined) {
+			const syncGridOverlay = () => {
+				if (
+					get(this.micrio.editMode) ||
+					this.micrio.state.$tour !== undefined ||
+					this.micrio.state.$marker !== undefined ||
+					this.$focussed !== undefined
+				) {
 					this.#removeGrid()
 				} else {
 					this.#placeGrid()
 				}
 			}
-			this._addCleanup(this.micrio.state.tour.subscribe(placeOrRemove))
-			this._addCleanup(this.micrio.state.marker.subscribe(placeOrRemove))
-			this._addCleanup(this._focussed.subscribe(placeOrRemove))
+			this._addCleanup(this.micrio.state.tour.subscribe(syncGridOverlay))
+			this._addCleanup(this.micrio.state.marker.subscribe(syncGridOverlay))
+			this._addCleanup(this._focussed.subscribe(syncGridOverlay))
+			this._addCleanup(this.micrio.editMode.subscribe(syncGridOverlay))
 		}
+
+		// Reset the grid cleanly when a tour finishes (instead of stranding the user in a mid-tour
+		// sub-layout) and before a Grid video tour starts from a focused tile or filtered sub-layout.
+		let prevTour: Models.ImageData.MarkerTour | Models.ImageData.VideoTour | undefined
+		this._addCleanup(
+			this.micrio.state.tour.subscribe((nextTour) => {
+				const wasTour = prevTour
+				prevTour = nextTour
+				if (get(this.micrio.editMode)) {
+					return
+				}
+				if (wasTour !== undefined && nextTour === undefined) {
+					if (this.$focussed !== undefined || this.#history.length > 0) {
+						void this.reset().catch(() => {})
+					}
+				} else if (nextTour !== undefined && !('steps' in nextTour)) {
+					if (this.$focussed !== undefined || this.#history.length > 0) {
+						void this.reset(0).catch(() => {})
+					}
+				}
+			}),
+		)
 
 		this.#_tourEventHandler = createTourEventHandler(this)
 		this.micrio.addEventListener('tour-event', this.#_tourEventHandler)
@@ -283,6 +490,61 @@ export class Grid extends MicrioElement<GridProps> {
 		}
 		this.micrio.addEventListener('serialtour-pause', this.#onSerialPause)
 		this.micrio.addEventListener('serialtour-play', this.#onSerialPlay)
+
+		const onResize = () => {
+			this.#handleResize()
+		}
+		this.micrio.addEventListener('resize', onResize)
+		this._addCleanup(() => {
+			this.micrio.removeEventListener('resize', onResize)
+		})
+	}
+
+	/** Re-apply uniform spacing areas and cover-fill framing when `<micr-io>` changes dimensions. */
+	#handleResize(): void {
+		if (this.$focussed || this.#currentLayout.length === 0 || this.#_to !== undefined) {
+			return
+		}
+		const hostRect = this.micrio.getBoundingClientRect()
+		const w = this.micrio.offsetWidth || hostRect.width
+		const h = this.micrio.offsetHeight || hostRect.height
+		if (w <= 0 || h <= 0) {
+			return
+		}
+		if (this.#lastHostSize && this.#lastHostSize[0] === w && this.#lastHostSize[1] === h) {
+			return
+		}
+		this.#lastHostSize = [w, h]
+
+		// Re-measure cell areas at the new host aspect so uniform pixel gutters stay square
+		const freshEntries: Models.Grid.GridEntry[] = this.#currentLayout.map((e) =>
+			!e.id || e.empty
+				? { empty: true, size: e.size }
+				: { id: e.id, size: e.size, view: e.view, cover: e.cover, z: e.z },
+		)
+		this.#printGrid(freshEntries, {
+			horizontal: this.#isHorizontal,
+			scale: this.#currentScale,
+			columns: this.#currentColumns,
+		})
+		for (const entry of freshEntries) {
+			if (!entry.id || entry.empty || !entry.area) {
+				continue
+			}
+			const img = this._imageMap.get(entry.id)
+			if (!img || !img._placed) {
+				continue
+			}
+			img.camera.setArea(entry.area, { direct: true, noDispatch: true })
+			const wantsCover = entry.cover ?? this.#currentCover
+			if (wantsCover && !entry.view) {
+				const coverView = this.#getCoverView(img, entry.area)
+				if (coverView) {
+					img.camera.setView(coverView, { noRender: true })
+				}
+			}
+		}
+		this.micrio._engine.render()
 	}
 
 	/** @internal */
@@ -291,6 +553,8 @@ export class Grid extends MicrioElement<GridProps> {
 	#clearTimeouts(): void {
 		clearTimeout(this.#_to)
 		clearTimeout(this.#_fadeTo)
+		this.#_to = undefined
+		this.#_fadeTo = undefined
 	}
 
 	/** Undo the stacking an `in-from-id` transition applied.
@@ -331,22 +595,22 @@ export class Grid extends MicrioElement<GridProps> {
 
 	#savePreviousLayout(): void {
 		const byId = new Map(this._current.map((i) => [i.id, i] as const))
-		this.#depth.set(
-			this.#history.push({
-				layout: this.#currentLayout.map((e) =>
-					!e.id || e.empty
-						? { empty: true, size: e.size }
-						: {
-								id: e.id,
-								view: byId.get(e.id)?.state.$view,
-								size: this.#cellSizes.get(e.id) ?? e.size,
-							},
-				),
-				horizontal: this.#isHorizontal,
-				columns: this.#currentColumns,
-				view: this.image.camera.getView(),
-			}),
-		)
+		this.#history.push({
+			layout: this.#currentLayout.map((e) =>
+				!e.id || e.empty
+					? { empty: true, size: e.size }
+					: {
+							id: e.id,
+							view: e.view !== undefined ? (byId.get(e.id)?.state.$view ?? e.view) : undefined,
+							size: this.#cellSizes.get(e.id) ?? e.size,
+							cover: e.cover,
+						},
+			),
+			horizontal: this.#isHorizontal,
+			columns: this.#currentColumns,
+			cover: this.#currentCover,
+			view: this.image.camera.getView(),
+		})
 	}
 
 	/** Set the grid to display the given images, arranging them into a CSS grid.
@@ -415,10 +679,18 @@ export class Grid extends MicrioElement<GridProps> {
 			const ready = this.image._placed
 			const dur = opts.duration ?? (opts.noHistory ? this.#aniDurationOut : this._aniDurationIn)
 			const defaultDur = this._nextCrossFadeDuration ?? this.image.$settings.crossfadeDuration ?? 1
-			const crossfadeDur = (dur || this._aniDurationIn) / (isBehindDelay ? 2 : 1)
+			// For `behind-delayed`, fit the entire staggered wave (all launch delays + each tile's
+			// flight) inside `dur` so the whole animation completes within the requested duration.
+			const behindCount = imageEntries.length
+			const behindStaggerFrac =
+				isBehindDelay && behindCount > 1 && dur > 0 ? Math.min(0.6, (behindCount - 1) / (behindCount + 1)) : 0
+			const behindStepDelay =
+				isBehindDelay && behindCount > 1 && dur > 0 ? (dur * behindStaggerFrac) / (behindCount - 1) : 0
+			const itemDur = isBehindDelay ? dur * (1 - behindStaggerFrac) : dur
+			const crossfadeDur = isBehindDelay ? itemDur / 2 : dur || this._aniDurationIn
 			this._nextCrossFadeDuration = undefined
 			if (ready) {
-				engine._itemTransitionDuration = dur
+				engine._itemTransitionDuration = itemDur
 				engine._crossfadeDuration = crossfadeDur
 			}
 
@@ -433,11 +705,12 @@ export class Grid extends MicrioElement<GridProps> {
 			this.#currentLayout = images.map((e) => ({ ...e }))
 			this.#currentColumns = opts.columns
 			this.#isHorizontal = Boolean(opts.horizontal)
+			this.#currentCover = opts.cover
+			this.#currentScale = opts.scale
 
 			this.#removeImages(this._images.filter((i) => !imageEntries.find((n) => n.id === i.id)))
 			this.#printGrid(images, {
 				horizontal: opts.horizontal,
-				keepGrid: opts.keepGrid,
 				scale: opts.scale,
 				columns: opts.columns,
 			})
@@ -487,30 +760,35 @@ export class Grid extends MicrioElement<GridProps> {
 				})
 			}
 
-			if (opts.coverLimit === undefined) {
-				opts.coverLimit = Boolean(this.image.$settings.limitToCoverScale)
-			}
-			const forcedCoverLimit = opts.cover && !opts.coverLimit
-			if (forcedCoverLimit) {
+			if (opts.coverLimit === undefined && this.image.$settings.limitToCoverScale) {
 				opts.coverLimit = true
-				for (const i of imageEntries) {
-					this._imageMap.get(i.id)?.camera.setCoverLimit(true)
-				}
+			}
+			// Release any prior coverLimit during the transition so tiles can smoothly animate
+			// between full-image (contain) and cover-fill without snapping on frame 1.
+			// Requested `coverLimit` (and overview cover-fill lock) is re-applied in `done()`.
+			for (const i of imageEntries) {
+				this._imageMap.get(i.id)?.camera.setCoverLimit(false)
 			}
 
 			const isAppear = opts.transition === 'appear-delayed'
-			const getDelay = (i: number): number => i * this.#transitionDelay + (i > 0 && isAppear ? dur : 0)
+			const getDelay = (i: number): number => {
+				if (isBehindDelay) {
+					return i * behindStepDelay
+				}
+				return i * this.#transitionDelay + (i > 0 && isAppear ? dur : 0)
+			}
 
 			this._current = imageEntries.map((img, i) =>
 				this.#placeImage(img, {
-					duration: !opts.forceAni && doUnfocus && img.id !== focussed?.id ? 0 : dur,
+					duration: !opts.forceAni && doUnfocus && img.id !== focussed?.id ? 0 : itemDur,
 					delay: isDelayed ? getDelay(i) : 0,
 					noCamAni: isAppear && i > 0 ? true : Boolean(opts.noCamAni),
 					forceAreaAni: isAppear && i > 0 ? false : opts.forceAreaAni || Boolean(inFromId?.fromAreas.has(img.id)),
-					cover: opts.cover,
+					cover: img.cover ?? opts.cover,
 					fromArea: inFromId?.fromAreas.get(img.id),
 					fadeInPlace: Boolean(inFromId?.fadeInPlaceIds.has(img.id)),
 					ready: readyGate,
+					isCurrent: () => setId === this.#setId,
 				}),
 			)
 
@@ -549,7 +827,8 @@ export class Grid extends MicrioElement<GridProps> {
 
 			const fadeIn = () => {
 				for (const [i, img] of this._current.entries()) {
-					void sleep(isDelayed ? (getDelay(i) + (isBehindDelay ? dur / 2 : 0)) * 1000 : 0).then(() => {
+					const fadeDelayMs = isDelayed ? getDelay(i) * 1000 : 0
+					void sleep(fadeDelayMs).then(() => {
 						// The sleep is outside the two cancellable timers; a superseded set must
 						// not fade the layout that replaced it.
 						if (setId === this.#setId) {
@@ -571,13 +850,12 @@ export class Grid extends MicrioElement<GridProps> {
 				if (isDelayed || isInFromId) {
 					this.#resetZ()
 				}
-				if (forcedCoverLimit) {
+				const lockCoverTiles = opts.coverLimit === true || (opts.coverLimit !== false && !this.$focussed)
+				if (lockCoverTiles) {
 					for (const i of imageEntries) {
-						this._imageMap.get(i.id)?.camera.setCoverLimit(false)
-					}
-				} else if (opts.coverLimit) {
-					for (const i of imageEntries) {
-						this._imageMap.get(i.id)?.camera.setCoverLimit(true)
+						if ((i.cover ?? opts.cover) && !i.view) {
+							this._imageMap.get(i.id)?.camera.setCoverLimit(true)
+						}
 					}
 				}
 				if (this._clickable !== false) {
@@ -588,6 +866,7 @@ export class Grid extends MicrioElement<GridProps> {
 					}
 				}
 				this._lastAction = undefined
+				this.#syncNavButtons?.()
 				resolved = true
 				ok(this._current)
 			}
@@ -600,12 +879,13 @@ export class Grid extends MicrioElement<GridProps> {
 					done()
 				} else {
 					if (!opts.noFade) {
-						this.#_fadeTo = setTimeout(fadeIn, Math.max(0, (dur / 2) * 1000))
+						const fadeStartMs = isBehindDelay ? 0 : Math.max(0, (dur / 2) * 1000)
+						this.#_fadeTo = setTimeout(fadeIn, fadeStartMs)
 					}
-					this.#_to = setTimeout(
-						done,
-						(Math.max(crossfadeDur, dur) + (isDelayed ? (imageEntries.length - 1) * this.#transitionDelay : 0)) * 1000,
-					)
+					const totalSec = isBehindDelay
+						? dur
+						: Math.max(crossfadeDur, dur) + (isDelayed ? (imageEntries.length - 1) * this.#transitionDelay : 0)
+					this.#_to = setTimeout(done, totalSec * 1000)
 				}
 			})
 		})
@@ -622,13 +902,13 @@ export class Grid extends MicrioElement<GridProps> {
 		images: Models.Grid.GridEntry[],
 		opts: {
 			horizontal?: boolean
-			keepGrid?: boolean
 			scale?: number
 			columns?: number
 		},
 	): void {
 		const numTiles = images.reduce((n, i) => n + (i.size?.[0] ?? 1) * (i.size?.[1] ?? 1), 0)
-		const cols = opts.columns ?? (opts.horizontal ? images.length : getCols(images.length, numTiles))
+		const rowCols = images.reduce((n, i) => n + (i.size?.[0] ?? 1), 0)
+		const cols = opts.columns ?? (opts.horizontal ? rowCols : getCols(images.length, numTiles))
 		this.style.gridTemplateColumns = `repeat(${cols}, auto)`
 		for (const btn of this._buttons.values()) {
 			btn.remove()
@@ -641,26 +921,27 @@ export class Grid extends MicrioElement<GridProps> {
 		this.style.removeProperty('--translate')
 		this.style.removeProperty('--scale')
 
+		const tileMeta: { el: HTMLButtonElement; img?: Models.Grid.GridImage; spanX: number; spanY: number }[] = []
 		for (const i of images) {
 			let tile: HTMLButtonElement
+			let gridImg: Models.Grid.GridImage | undefined
 			if (!i.id || i.empty) {
 				tile = createElement('button')
 				tile.disabled = true
 				tile.classList.add('grid-empty')
 				this.#emptyTiles.push(tile)
 			} else {
-				let btn = this._buttons.get(i.id)
-				if (!btn) {
-					btn = createElement('button')
-					this._buttons.set(i.id, btn)
-				}
-				tile = btn
+				tile = createElement('button')
+				this._buttons.set(i.id, tile)
 				tile.dataset.id = i.id
 				// The tiles are keyboard focus targets (`keyboard.ts` moves focus between them),
 				// so they need a name: without one every cell reads as just "button".
 				tile.setAttribute('aria-label', this._imageMap.get(i.id)?.$info?.title ?? i.id)
+				gridImg = i
 			}
 			const size = i.size ?? [1]
+			const spanX = Math.max(1, size[0] || size[1] || 1)
+			const spanY = Math.max(1, size[1] ?? 1)
 			if (size[0] !== 1 || size[1] !== undefined) {
 				tile.style.gridArea = `auto / auto / span ${size[1]} / span ${size[0] || size[1]}`
 				if (i.id && !i.empty) {
@@ -674,6 +955,7 @@ export class Grid extends MicrioElement<GridProps> {
 			}
 			tile.dataset.scrollThrough = ''
 			this.append(tile)
+			tileMeta.push({ el: tile, img: gridImg, spanX, spanY })
 		}
 
 		this.classList.toggle('grid-pan-zoom', this._panZoom === 'grid')
@@ -682,26 +964,52 @@ export class Grid extends MicrioElement<GridProps> {
 		if (wasHiddenClass) {
 			this.classList.remove('grid-cells-hidden')
 		}
+		if (this._clickable === false) {
+			this.style.display = ''
+		}
 
 		this.micrio.events._dispatch('grid-layout-set', this)
 
-		const w = this.micrio.offsetWidth
-		const h = this.micrio.offsetHeight
-		const s = Math.max(0, Math.min(1, 1 - (opts.scale ?? 1)))
-		const imageById = new Map(
-			images.filter((i): i is Models.Grid.GridImage => Boolean(i.id) && !i.empty).map((i) => [i.id, i]),
-		)
 		this.style.transform = ''
-		for (const n of this.childNodes) {
-			if (!(n instanceof HTMLElement)) {
-				continue
+		const hostRect = this.micrio.getBoundingClientRect()
+		const w = this.micrio.offsetWidth || hostRect.width
+		const h = this.micrio.offsetHeight || hostRect.height
+		if (w > 0 && h > 0) {
+			this.#lastHostSize = [w, h]
+		}
+		const s = Math.max(0, Math.min(1, 1 - (opts.scale ?? 1)))
+
+		// Measure every cell first so spacing uses a single uniform pixel inset derived from
+		// one 1×1 grid unit — keeping gutters and edges identical across 1×1, 2×1, and 2×2 cells.
+		const measured = tileMeta.map((m) => ({
+			img: m.img,
+			spanX: m.spanX,
+			spanY: m.spanY,
+			r: m.el.getBoundingClientRect(),
+		}))
+		let unitW = Number.POSITIVE_INFINITY
+		let unitH = Number.POSITIVE_INFINITY
+		for (const m of measured) {
+			if (m.r.width > 0) {
+				unitW = Math.min(unitW, m.r.width / m.spanX)
 			}
-			const { id } = n.dataset
-			const r = n.getBoundingClientRect()
-			const img = id ? imageById.get(id) : undefined
-			const o = [(s / 2) * r.width, (s / 2) * r.height]
+			if (m.r.height > 0) {
+				unitH = Math.min(unitH, m.r.height / m.spanY)
+			}
+		}
+		const minUnit = Number.isFinite(unitW) && Number.isFinite(unitH) ? Math.min(unitW, unitH) : 0
+		const pad = (s / 2) * minUnit
+
+		for (const { img, r } of measured) {
 			if (img && !img.area) {
-				img.area = [(r.x + o[0]) / w, (r.y + o[1]) / h, (r.width - o[0] * 2) / w, (r.height - o[1] * 2) / h]
+				const padX = Math.min(pad, r.width * 0.49)
+				const padY = Math.min(pad, r.height * 0.49)
+				img.area = [
+					(r.x - hostRect.x + padX) / w,
+					(r.y - hostRect.y + padY) / h,
+					(r.width - padX * 2) / w,
+					(r.height - padY * 2) / h,
+				]
 			}
 		}
 
@@ -714,7 +1022,12 @@ export class Grid extends MicrioElement<GridProps> {
 	}
 
 	#placeGrid(): void {
-		if (this._clickable === false || this.micrio.state.$tour || this.micrio.state.$marker) {
+		if (
+			this._clickable === false ||
+			get(this.micrio.editMode) ||
+			this.micrio.state.$tour ||
+			this.micrio.state.$marker
+		) {
 			return
 		}
 		this.classList.remove('grid-cells-hidden')
@@ -737,6 +1050,40 @@ export class Grid extends MicrioElement<GridProps> {
 		this.dispatchEvent(new CustomEvent('update'))
 	}
 
+	/** Compute the exact normalized cover-fill camera view `[x, y, w, h]` for `img` inside `area`. */
+	#getCoverView(img: MicrioImage, area: Models.Camera.View | undefined): Models.Camera.View | undefined {
+		const info = img.$info
+		if (!area || !info?.width || !info?.height) {
+			return undefined
+		}
+		let parentW = this.image.canvas?.width || this.micrio.offsetWidth
+		let parentH = this.image.canvas?.height || this.micrio.offsetHeight
+		if (!parentW || !parentH) {
+			const hostRect = this.micrio.getBoundingClientRect()
+			parentW = parentW || hostRect.width
+			parentH = parentH || hostRect.height
+		}
+		const cellW = area[2] * parentW
+		const cellH = area[3] * parentH
+		if (cellW <= 0 || cellH <= 0) {
+			return undefined
+		}
+		const imgAspect = info.width / info.height
+		const cellAspect = cellW / cellH
+		const [fx, fy] = img.$settings.focus ?? [0.5, 0.5]
+		if (imgAspect > cellAspect) {
+			const vw = cellAspect / imgAspect
+			const vx = Math.max(0, Math.min(1 - vw, fx - vw / 2))
+			return [vx, 0, vw, 1]
+		}
+		if (imgAspect < cellAspect) {
+			const vh = imgAspect / cellAspect
+			const vy = Math.max(0, Math.min(1 - vh, fy - vh / 2))
+			return [0, vy, 1, vh]
+		}
+		return [0, 0, 1, 1]
+	}
+
 	#placeImage(
 		entry: Models.Grid.GridImage,
 		opts: {
@@ -748,6 +1095,7 @@ export class Grid extends MicrioElement<GridProps> {
 			fromArea?: Models.Camera.View
 			fadeInPlace?: boolean
 			ready?: Promise<void>
+			isCurrent?: () => boolean
 		},
 	): MicrioImage {
 		const { _engine: engine } = this.micrio
@@ -773,35 +1121,38 @@ export class Grid extends MicrioElement<GridProps> {
 		// image's camera. When a `ready` promise is supplied (in-from-id), this is
 		// deferred until all images have loaded so they don't pop in.
 		const start = () => {
-			if (entry.area) {
-				const { area } = entry
-				const set = () => {
-					img.camera.setArea(area, {
+			const apply = () => {
+				if (opts.isCurrent && !opts.isCurrent()) {
+					return
+				}
+				if (entry.area) {
+					img.camera.setArea(entry.area, {
 						direct: opts.duration === 0 || (!opts.forceAreaAni && !get(img.visible)),
 					})
 				}
-				if (opts.delay) {
-					void sleep(opts.delay * 1000)
-						.then(set)
-						.then(() => {
-							engine.render()
-						})
-				} else {
-					set()
+				const aniOpts = { duration: opts.duration * 1000, timingFunction: this.#timingFunction, limit: false }
+				if (!opts.noCamAni && !img.camera._aniDone && img._placed) {
+					let p: Promise<void>
+					if (entry.view) {
+						p = img.camera.flyToView(entry.view, aniOpts)
+					} else if (opts.cover) {
+						const coverView = this.#getCoverView(img, entry.area)
+						p = coverView ? img.camera.flyToView(coverView, aniOpts) : img.camera.flyToCoverView(aniOpts)
+					} else {
+						p = img.camera.flyToView([0, 0, 1, 1], aniOpts)
+					}
+					p.catch(() => {})
 				}
 			}
 
-			const aniOpts = { duration: opts.duration * 1000, timingFunction: this.#timingFunction, limit: false }
-			if (!opts.noCamAni && !img.camera._aniDone && img._placed) {
-				let p: Promise<void>
-				if (entry.view) {
-					p = img.camera.flyToView(entry.view, aniOpts)
-				} else if (opts.cover) {
-					p = img.camera.flyToCoverView({ ...aniOpts, duration: 0 })
-				} else {
-					p = img.camera.flyToView([0, 0, 1, 1], aniOpts)
-				}
-				p.catch(() => {})
+			if (opts.delay) {
+				void sleep(opts.delay * 1000)
+					.then(apply)
+					.then(() => {
+						engine.render()
+					})
+			} else {
+				apply()
 			}
 		}
 
@@ -834,7 +1185,13 @@ export class Grid extends MicrioElement<GridProps> {
 	}
 
 	/** Reset the grid to its initial layout (all gallery images), clearing all history. */
-	async reset(duration?: number, noCamAni?: boolean, forceAni?: boolean): Promise<MicrioImage[]> {
+	reset(duration?: number, noCamAni?: boolean, forceAni?: boolean): Promise<MicrioImage[]> {
+		this.#effectRunId++
+		return this._resetInternal(duration, noCamAni, forceAni)
+	}
+
+	/** Internal reset invoked inside an active effect run without cancelling the effect itself. @internal */
+	async _resetInternal(duration?: number, noCamAni?: boolean, forceAni?: boolean): Promise<MicrioImage[]> {
 		const state = this.#history[0]
 		for (const i of this._images) {
 			i.camera.stop()
@@ -857,10 +1214,12 @@ export class Grid extends MicrioElement<GridProps> {
 			duration,
 			noCamAni,
 			forceAni,
+			cover: state?.cover ?? this.image.$settings?.initType === 'cover',
 			horizontal: state !== undefined ? state.horizontal : false,
 			columns: state?.columns,
 		}).then((i) => {
-			this.#depth.set((this.#history.length = 0))
+			this.#history.length = 0
+			this.#syncNavButtons?.()
 			this.micrio.current.set(this.image)
 			return i
 		})
@@ -883,13 +1242,18 @@ export class Grid extends MicrioElement<GridProps> {
 	}
 
 	/** Navigate to the previous layout state from the history stack. */
-	async back(duration?: number): Promise<void> {
+	back(duration?: number): Promise<void> {
+		this.#effectRunId++
+		return this._backInternal(duration)
+	}
+
+	/** Internal back invoked inside an active effect run without cancelling the effect itself. @internal */
+	async _backInternal(duration?: number): Promise<void> {
 		const state = this.#history.pop()
 		if (!state) {
 			return
 		}
 
-		this.#depth.set(this.#history.length)
 		this.micrio.current.set(this.image)
 
 		const focussed = this.$focussed
@@ -903,8 +1267,10 @@ export class Grid extends MicrioElement<GridProps> {
 			noHistory: true,
 			horizontal: state.horizontal,
 			columns: state.columns,
+			cover: state.cover ?? this.image.$settings?.initType === 'cover',
 			view: state.view,
 		})
+		this.#syncNavButtons?.()
 	}
 
 	#layoutFromHistoryEntry(state: Models.Grid.GridHistory | undefined): Models.Grid.GridEntry[] | undefined {
@@ -919,7 +1285,12 @@ export class Grid extends MicrioElement<GridProps> {
 				if (!this._imageMap.has(entry.id)) {
 					return null
 				}
-				return { id: entry.id, size: entry.size ?? [1], view: entry.view }
+				return {
+					id: entry.id,
+					size: entry.size ?? [1],
+					...(entry.view !== undefined ? { view: entry.view } : {}),
+					...(entry.cover !== undefined ? { cover: entry.cover } : {}),
+				}
 			})
 			.filter((entry): entry is Models.Grid.GridEntry => entry !== null)
 	}
@@ -930,7 +1301,7 @@ export class Grid extends MicrioElement<GridProps> {
 
 	/** @internal */
 	_clickCell(_img?: MicrioImage | string): void {
-		const img = typeof _img === 'string' ? this._images.find((i) => i.id === _img) : _img
+		const img = typeof _img === 'string' ? this._imageMap.get(_img) : _img
 		if (this._clickable === false || !img) {
 			return
 		}
@@ -969,7 +1340,9 @@ export class Grid extends MicrioElement<GridProps> {
 		}
 
 		const direct =
-			!opts.transition?.startsWith('slide-') &&
+			!opts.transition?.startsWith('slide') &&
+			!opts.transition?.startsWith('swipe') &&
+			!opts.transition?.startsWith('behind') &&
 			(opts.duration === 0 ||
 				(focussed && !(focussed.canvas?._areaAnimating() ?? false) && !this._current.includes(img)))
 		if (direct) {
@@ -1027,7 +1400,7 @@ export class Grid extends MicrioElement<GridProps> {
 		this.micrio.current.set(this.image)
 	}
 
-	/** Execute a grid action by type (e.g. `focus`, `reset`, `back`) with optional data and duration. */
+	/** Execute a grid action by type (e.g. `focus`, `reset`, `back`, `effect`) with optional data and duration. */
 	action(
 		action: GridActionType | string,
 		data?: string,
@@ -1035,6 +1408,27 @@ export class Grid extends MicrioElement<GridProps> {
 		focusTransition?: Models.Grid.MarkerFocusTransition,
 	): void {
 		handleAction(this, action, data, duration, focusTransition)
+	}
+
+	/**
+	 * Execute a named album {@link Models.Grid.GridEffect} (by ID) or an inline {@link Models.Grid.GridEffect} object.
+	 * Supersedes any currently running multi-step effect.
+	 */
+	async runEffect(effectOrId: string | Models.Grid.GridEffect, opts: Models.Grid.RunEffectOptions = {}): Promise<void> {
+		let effect: Models.Grid.GridEffect | undefined
+		if (typeof effectOrId === 'string') {
+			effect = this.effects.find((e) => e.id === effectOrId)
+		} else if (isGridEffect(effectOrId)) {
+			effect = effectOrId
+		}
+		if (!effect) {
+			if (typeof effectOrId === 'string') {
+				console.warn(`[Micrio Grid] Unknown grid effect ID: "${effectOrId}"`)
+			}
+			return
+		}
+		const runId = ++this.#effectRunId
+		await executeGridEffect(this, effect, opts, () => runId !== this.#effectRunId)
 	}
 
 	/** Enlarge a specific grid cell to span the given number of columns/rows, re-laying out without history. */
@@ -1081,10 +1475,49 @@ export class Grid extends MicrioElement<GridProps> {
 		})
 	}
 
+	/**
+	 * Controls which grid tiles display their interactive marker layers while in overview mode.
+	 * Pass `'all'` to show markers on every image, `'none'` to clear, or an explicit list of images.
+	 */
+	showMarkers(target: MicrioImage[] | 'all' | 'none'): void {
+		if (target === 'all') {
+			this._markersShown.set([...this._images])
+		} else if (target === 'none') {
+			this._markersShown.set([])
+		} else {
+			this._markersShown.set(target)
+		}
+	}
+
+	/**
+	 * Hit-tests `<micr-io>`-relative CSS pixel coordinates `(elX, elY)` against the visible grid tiles
+	 * (in descending `zIndex` order), returning the hit image and normalized `[0..1]` coordinates when
+	 * the point lands inside the rendered image bounds (excluding grid gutters / letterbox margins).
+	 */
+	getImageAtPoint(elX: number, elY: number): { image: MicrioImage; x: number; y: number } | undefined {
+		const candidates = [...this._current].sort((a, b) => (b.canvas?.zIndex ?? 0) - (a.canvas?.zIndex ?? 0))
+		for (const img of candidates) {
+			if (!img._placed) {
+				continue
+			}
+			const [vx, vy, vw, vh] = img.camera.getViewportRect()
+			if (vw <= 0 || vh <= 0 || elX < vx || elX > vx + vw || elY < vy || elY > vy + vh) {
+				continue
+			}
+			const coo = img.camera.getCooFromElement(elX, elY, true)
+			const x = coo[0]
+			const y = coo[1]
+			if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+				return { image: img, x, y }
+			}
+		}
+		return undefined
+	}
+
 	/* @internal */
 	_getImageAt(clientX: number, clientY: number): MicrioImage | undefined {
 		const current = this.micrio.$current
-		if (current && this._images.some((i) => i === current)) {
+		if (current && this._imageMap.get(current.id) === current) {
 			return current
 		}
 		if (this._panZoom === 'grid') {

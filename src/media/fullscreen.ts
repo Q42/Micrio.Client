@@ -10,9 +10,6 @@ export interface FullscreenProps {
 
 /** Custom element that renders a fullscreen toggle button for a given element. */
 class MicrioFullscreen extends MicrioElement<FullscreenProps> {
-	/* @internal */
-	static tag = 'micrio-fullscreen'
-
 	#props: Partial<FullscreenProps> = {}
 	#isActive = false
 	#inited = false
@@ -20,6 +17,8 @@ class MicrioFullscreen extends MicrioElement<FullscreenProps> {
 	#boundEl: HTMLElement | undefined
 	/** Whether this instance installed the shared scroll hook (and must remove it). */
 	#ownsScroll = false
+	/** Whether the UI language subscription has been registered on this mount. */
+	#watchingLang = false
 	#toggle = () => {
 		const { el } = this.#props
 		if (!el) {
@@ -41,16 +40,29 @@ class MicrioFullscreen extends MicrioElement<FullscreenProps> {
 	}
 
 	/** @internal */
+	_onDestroy() {
+		this.#teardownListener()
+		this.#inited = false
+		this.#isActive = false
+		this.#boundEl = undefined
+		this.#watchingLang = false
+	}
+
+	#teardownListener() {
+		document.removeEventListener('fullscreenchange', this.#onFullscreenChange)
+		if (this.#ownsScroll) {
+			this._getMicrio()?.events.unhookScroll()
+			this.#ownsScroll = false
+		}
+	}
+
+	/** @internal */
 	_setProps(props: Partial<FullscreenProps>) {
 		if (props.el !== undefined) {
 			// A replaced target keeps every closure below pointing at the old element; reset
 			// the one-shot init so the new element gets its own active state and listener.
 			if (this.#inited && props.el !== this.#boundEl) {
-				document.removeEventListener('fullscreenchange', this.#onFullscreenChange)
-				if (this.#ownsScroll) {
-					this._getMicrio()?.events.unhookScroll()
-					this.#ownsScroll = false
-				}
+				this.#teardownListener()
 				this.#inited = false
 				this.#isActive = false
 				this.#boundEl = undefined
@@ -98,20 +110,16 @@ class MicrioFullscreen extends MicrioElement<FullscreenProps> {
 		this.#isActive = document.fullscreenElement === el
 
 		document.addEventListener('fullscreenchange', this.#onFullscreenChange)
-		this._addCleanup(() => {
-			document.removeEventListener('fullscreenchange', this.#onFullscreenChange)
-			if (this.#ownsScroll) {
-				this._getMicrio()?.events.unhookScroll()
-				this.#ownsScroll = false
-			}
-		})
 
 		// The button title is translated, so refresh it on a UI language change
-		const micrio = this._getMicrio()
-		if (micrio) {
-			this._watchLater(micrio._lang, () => {
-				this.#renderButton()
-			})
+		if (!this.#watchingLang) {
+			const micrio = this._getMicrio()
+			if (micrio) {
+				this.#watchingLang = true
+				this._watchLater(micrio._lang, () => {
+					this.#renderButton()
+				})
+			}
 		}
 
 		this.#renderButton()
@@ -131,4 +139,4 @@ class MicrioFullscreen extends MicrioElement<FullscreenProps> {
 	}
 }
 
-customElements.define(MicrioFullscreen.tag, MicrioFullscreen)
+customElements.define('micrio-fullscreen', MicrioFullscreen)

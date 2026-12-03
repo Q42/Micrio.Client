@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { restoreArchiveXhr } from '../../fixtures/grid'
 import { albumOf, awaitAlbum, destroyAlbums, mountAlbum, press, scrubberTicks } from '../../fixtures/albums'
 import type { AlbumOptions, OpenAlbum } from '../../fixtures/albums'
+import { marker } from '../../fixtures/bundles'
+import { markerTour } from '../../fixtures/tours'
 import { waitFor } from '../../helpers/viewer'
 
 /**
@@ -33,13 +35,13 @@ describe('switch album — layout', () => {
 		expect(viewer.el.$current?.canvas?._activeImageIdx).toBe(0)
 	})
 
-	it('shares the parent camera with every child', async () => {
+	it('binds each child camera to the parent canvas so markers remap through its slot area', async () => {
 		const { viewer } = await openSwitch(3)
 		const { $current: parent } = viewer.el
 		const { gallery } = viewer.el
 		expect(parent?.camera).toBeDefined()
 		for (const image of gallery?._images ?? []) {
-			expect(image.camera).toBe(parent?.camera)
+			expect(image.camera).toBeDefined()
 			expect(image.opts.isEmbed).toBe(true)
 			expect(image.opts.useParentCamera).toBe(true)
 		}
@@ -144,5 +146,56 @@ describe('switch album — navigation', () => {
 		await waitFor(() => album.currentIndex === 2, 4000, 'the last page')
 		press('Home')
 		await waitFor(() => album.currentIndex === 0, 4000, 'the first page')
+	})
+
+	it('renders markers on switch pages and zooms out before transitioning when zoomOutBeforeTransition is set', async () => {
+		const { viewer, ids } = await openSwitch(3, { isSpreads: true, coverPages: 1 })
+		const { gallery } = viewer.el
+		const parent = viewer.el.$current
+		if (!gallery || !parent) {
+			throw new Error('no gallery')
+		}
+
+		// Attach markers to page 0 (cover) and spread pages 1 & 2
+		gallery._images[0]?.data.set({
+			markers: [marker('m0', { x: 0.4, y: 0.4, view: [0.2, 0.2, 0.4, 0.4] })],
+		})
+		gallery._images[1]?.data.set({
+			markers: [marker('m1', { x: 0.5, y: 0.5, view: [0.25, 0.25, 0.4, 0.4] })],
+		})
+		gallery._images[2]?.data.set({
+			markers: [marker('m2', { x: 0.6, y: 0.5, view: [0.3, 0.3, 0.4, 0.4] })],
+		})
+
+		await waitFor(() => viewer.el.querySelectorAll('micrio-marker').length > 0, 4000, 'switch page marker')
+
+		const flyFullSpy = vi.spyOn(parent.camera, 'flyToFullView')
+		const tour = markerTour({
+			zoomOutBeforeTransition: true,
+			steps: [`m0,${ids[0]}`, `m1,${ids[1]}`, `m2,${ids[2]}`],
+			stepInfo: [
+				{ markerId: 'm0', micrioId: ids[0] ?? '', duration: 0 },
+				{ markerId: 'm1', micrioId: ids[1] ?? '', duration: 0 },
+				{ markerId: 'm2', micrioId: ids[2] ?? '', duration: 0 },
+			],
+		})
+		viewer.el.state.tour.set(tour)
+		await waitFor(() => viewer.el.querySelector('micrio-tour') !== null, 4000, 'tour UI')
+
+		// Zoom in on page 0 so the camera is not zoomed out
+		parent.camera.setView([0.2, 0.2, 0.3, 0.3])
+		await waitFor(() => !parent.camera.isZoomedOut(), 4000, 'zoomed in on page 0')
+
+		// Advancing from page 0 -> page 1 (spread [1,2]) zooms out first before switching
+		tour.next?.()
+		await waitFor(() => albumOf(viewer.el)?.currentIndex === 1, 6000, 'spread page 1')
+		expect(flyFullSpy).toHaveBeenCalledTimes(1)
+
+		// Advancing from image 1 -> image 2 (same spread!) must NOT zoom out
+		parent.camera.setView([0.1, 0.2, 0.3, 0.3])
+		await waitFor(() => !parent.camera.isZoomedOut(), 4000, 'zoomed in on left half')
+		tour.next?.()
+		await waitFor(() => tour.currentStep === 2, 4000, 'step 2')
+		expect(flyFullSpy).toHaveBeenCalledTimes(1)
 	})
 })

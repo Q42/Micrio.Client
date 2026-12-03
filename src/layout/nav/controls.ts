@@ -16,10 +16,6 @@ import './controls.css'
 
 /** Custom element rendering bottom navigation controls (mute, language, share, zoom, fullscreen) */
 class MicrioControls extends MicrioElement<ControlsProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-controls'
-
-	#props: ControlsProps = {}
 	#built = false
 	#showCultures = false
 	#showSocial = false
@@ -126,12 +122,11 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 		})
 
 		this.#build()
-		this.#sync()
 	}
 
 	/** @internal */
-	_setProps(props: Partial<ControlsProps>) {
-		Object.assign(this.#props, props)
+	protected _render() {
+		this.#sync()
 	}
 
 	// ── Build structural DOM once ──
@@ -173,7 +168,7 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 		const cultures = info?.revision ? Object.keys(info.revision) : []
 		const isMobile = micrio.canvas.$isMobile
 
-		const showMute = Boolean('micrioAudioContext' in globalThis || this.#props.hasAudio)
+		const showMute = Boolean('micrioAudioContext' in globalThis || this._props.hasAudio)
 		const hasCultures = this.#showCultures && cultures.length > 1
 		const hasSocial = this.#showSocial && 'share' in navigator
 		const hasControls = showMute || hasCultures || hasSocial || $zoom || this.#showFullscreen
@@ -182,7 +177,7 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 		const zoomVisible = $zoom && !onlyFullscreen && !gridPanZoomCells
 		const showGroup = showMute || zoomVisible || this.#showFullscreen
 
-		if (($popup && isMobile) || !hasControls) {
+		if (($popup && isMobile && !onlyFullscreen) || !hasControls) {
 			this.#aside1.replaceChildren()
 			return
 		}
@@ -301,4 +296,4 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 	}
 }
 
-customElements.define(MicrioControls.tag, MicrioControls)
+customElements.define('micrio-controls', MicrioControls)

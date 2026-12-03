@@ -74,8 +74,8 @@ describe('360 embeds', () => {
 			expect(Math.abs(value - (expected[i] ?? Number.NaN)) / Math.max(1, Math.abs(expected[i] ?? 1))).toBeLessThan(1e-4)
 		}
 
-		// The element also builds the iframe itself, at the area's pixel size.
-		expect(el.querySelector('iframe')?.getAttribute('width')).toBe('102')
+		// The element also builds the iframe itself, at the area's pixel size divided by scale (0.2 * 512 / 1.5 = 68).
+		expect(el.querySelector('iframe')?.getAttribute('width')).toBe('68')
 
 		viewer.destroy()
 	})

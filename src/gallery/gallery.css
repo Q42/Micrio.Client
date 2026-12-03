@@ -113,7 +113,6 @@ micrio-gallery ul.dense > :nth-child(2) > span {
 	height: 8px;
 	border-radius: 1px;
 	opacity: 0.35;
-	transform: translate(-50%, -50%);
 }
 micrio-gallery ul.dense > :nth-child(2) > span[data-major] {
 	height: 12px;
@@ -123,7 +122,6 @@ micrio-gallery ul.dense > :nth-child(2) > span[data-active] {
 	width: 2px;
 	height: 14px;
 	opacity: 1;
-	background: var(--micrio-color-hover, var(--micrio-color));
 	transform: translate(-50%, -50%);
 }
 @media (hover: hover) {
@@ -132,12 +130,9 @@ micrio-gallery ul.dense > :nth-child(2) > span[data-active] {
 		transform: translate(-50%, -50%);
 	}
 }
-micrio-gallery [data-part='hover-label'] {
+micrio-gallery :is([data-part='hover-label'], ul > button + span) {
 	position: absolute;
-	bottom: calc(100% + 6px);
 	transform: translateX(-50%);
-	padding: 2px 8px;
-	font-size: 11px;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 	line-height: 1.4;
@@ -148,6 +143,11 @@ micrio-gallery [data-part='hover-label'] {
 	box-shadow: var(--micrio-button-shadow);
 	pointer-events: none;
 	white-space: nowrap;
+}
+micrio-gallery [data-part='hover-label'] {
+	bottom: calc(100% + 6px);
+	padding: 2px 8px;
+	font-size: 11px;
 }
 micrio-gallery ul > button {
 	position: absolute;
@@ -186,22 +186,10 @@ micrio-gallery ul > button.dragging {
 	cursor: grabbing;
 }
 micrio-gallery ul > button + span {
-	position: absolute;
 	bottom: calc(100% + 8px);
 	left: 0;
-	transform: translateX(-50%);
 	padding: 3px 9px;
 	font-size: 12px;
-	font-weight: 600;
-	font-variant-numeric: tabular-nums;
-	line-height: 1.4;
-	color: var(--micrio-color);
-	background: var(--micrio-popover-background);
-	backdrop-filter: var(--micrio-background-filter);
-	border-radius: 999px;
-	box-shadow: var(--micrio-button-shadow);
-	pointer-events: none;
-	white-space: nowrap;
 	transition:
 		left 0.15s ease,
 		transform 0.15s ease;
@@ -212,4 +200,111 @@ micrio-gallery ul > button + span.dragging {
 }
 micrio-gallery > micrio-button > button:is(:hover, :focus) {
 	position: absolute !important;
+}
+
+/* Omni multi-layer curtain wipe & opacity blend comparison controls */
+micrio-gallery .micrio-omni-wipe {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	z-index: 2;
+	user-select: none;
+	-webkit-user-select: none;
+}
+micrio-gallery .micrio-omni-wipe-line {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--split, 0.5) * 100%);
+	width: 1.5px;
+	transform: translateX(-50%);
+	background: rgba(255, 255, 255, 0.85);
+	box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
+	pointer-events: none;
+}
+micrio-gallery :is(.micrio-omni-wipe-handle, .micrio-omni-wipe-label, .micrio-omni-blend) {
+	position: absolute;
+	border-radius: 999px;
+	color: #fff;
+	backdrop-filter: blur(8px);
+}
+micrio-gallery .micrio-omni-wipe-handle {
+	top: 50%;
+	left: calc(var(--split, 0.5) * 100%);
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border: 1.5px solid rgba(255, 255, 255, 0.85);
+	transform: translate(-50%, -50%);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(15, 15, 18, 0.72);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+	cursor: ew-resize;
+	pointer-events: auto;
+	touch-action: none;
+	transition:
+		transform 0.12s ease,
+		background-color 0.12s ease;
+}
+micrio-gallery .micrio-omni-wipe-handle:hover,
+micrio-gallery .micrio-omni-wipe-handle.dragging {
+	background: rgba(15, 15, 18, 0.9);
+	transform: translate(-50%, -50%) scale(1.08);
+}
+micrio-gallery .micrio-omni-wipe-handle svg {
+	width: 16px;
+	height: 16px;
+	pointer-events: none;
+}
+micrio-gallery .micrio-omni-wipe-label {
+	top: 14px;
+	padding: 3px 10px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	background: rgba(15, 15, 18, 0.68);
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+	pointer-events: none;
+	white-space: nowrap;
+}
+micrio-gallery .micrio-omni-wipe-label.left {
+	left: 14px;
+}
+micrio-gallery .micrio-omni-wipe-label.right {
+	right: 14px;
+}
+
+micrio-gallery .micrio-omni-blend {
+	left: 50%;
+	bottom: 58px;
+	transform: translateX(-50%);
+	z-index: 3;
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 14px;
+	font-size: 11.5px;
+	font-weight: 500;
+	background: rgba(15, 15, 18, 0.78);
+	backdrop-filter: blur(10px);
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+	pointer-events: auto;
+	user-select: none;
+}
+micrio-gallery .micrio-omni-blend input[type='range'] {
+	width: 132px;
+	accent-color: #38bdf8;
+	cursor: ew-resize;
+	margin: 0;
+}
+micrio-gallery .micrio-omni-blend-pct {
+	min-width: 30px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.75;
+	font-size: 11px;
 }

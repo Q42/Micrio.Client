@@ -129,7 +129,7 @@ describe('<micr-io> open()', () => {
 
 		expect(requested).toHaveLength(1)
 		expect(requested[0]).toMatch(
-			new RegExp(`^https://viewer\\.micr\\.io/${bundle.id}/bundle\\.json\\?v=\\d+\\.\\d+\\.\\d+$`),
+			new RegExp(`^https://viewer\\.micr\\.io/${bundle.id}/bundle\\.json\\?v=\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$`),
 		)
 		viewer.destroy()
 	})

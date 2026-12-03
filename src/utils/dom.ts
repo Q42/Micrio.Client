@@ -131,6 +131,17 @@ export function createSvgElement(tag: string, options: ElementOptions = {}): SVG
 	return createElement(tag, { ...options, ns: SVG_NS })
 }
 
+/** True when `target` is an editable form control or `contenteditable` element. @internal */
+export function isEditableTarget(target: EventTarget | null): boolean {
+	return (
+		target instanceof HTMLElement &&
+		(target.isContentEditable ||
+			target.tagName === 'INPUT' ||
+			target.tagName === 'TEXTAREA' ||
+			target.tagName === 'SELECT')
+	)
+}
+
 /**
  * Returns a Promise that resolves after a specified number of milliseconds.
  * @internal

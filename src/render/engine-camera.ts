@@ -157,7 +157,6 @@ export default abstract class EngineCamera {
 		c._kinetic.stop()
 
 		const { w, h } = this._setCooDim(scale)
-		this._beforeSetCooAnimate(x, y, w, h, dur)
 
 		dur = c._ani._toView(x, y, w, h, dur, fn, { speed })
 		c._ani._limit = dur === 0 || limit
@@ -175,8 +174,6 @@ export default abstract class EngineCamera {
 	}
 	/** @internal */
 	protected abstract _setCooDim(scale: number): { w: number; h: number }
-	/** @internal */
-	protected _beforeSetCooAnimate(_x: number, _y: number, _w: number, _h: number, _dur: number): void {}
 
 	// ─── Common interface ───
 

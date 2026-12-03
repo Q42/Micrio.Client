@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { get } from '$core/store'
 import { marker } from '../../fixtures/bundles'
 import { markerBundle, openMarkers, waitForPopup } from '../../fixtures/markers'
-import { markerTour, tourBundle } from '../../fixtures/tours'
+import { markerTour, tourBundle, videoTour } from '../../fixtures/tours'
 import { mockJson } from '../../helpers/network'
 import { mountTour, settle } from '../../helpers/tour'
 import { waitFor } from '../../helpers/viewer'
@@ -168,7 +168,7 @@ describe('marker tour navigation from the markers', () => {
 		const tour = markerTour({ steps: ['m1', 'm2', 'm3'] })
 		const viewer = await mountTour(tourBundle({ markerTours: [tour] }))
 		viewer.el.state.tour.set(tour)
-		await settle()
+		await waitFor(() => viewer.el.$current?.state.$marker?.id === 'm1', 4000, 'tour opens step 1')
 
 		// Opening the third step's marker from outside the UI must move the tour to it
 		viewer.el.$current?.state.marker.set('m3')
@@ -286,5 +286,68 @@ describe('marker tour closing', () => {
 		const aside = tourEl(viewer)?.querySelector('aside.marker-tour')
 		expect(aside?.querySelector('micrio-button.close')).toBeNull()
 		viewer.destroy()
+	})
+})
+
+describe('marker tour video-tour steps', () => {
+	it('keeps data-video-tour-active set across cross-image video-tour steps and clears it on a plain step or close', async () => {
+		const vt1 = videoTour({ duration: 10 })
+		const vt2 = videoTour({ duration: 10 })
+		const main = markerBundle({
+			markers: [marker('m1', { videoTour: vt1 }), marker('m2')],
+		})
+		const second = markerBundle({
+			markers: [marker('s1', { videoTour: vt2 })],
+		})
+		const tour = markerTour({
+			steps: [`${main.mid('m1')},${main.id}`, `${second.mid('s1')},${second.id}`, `${main.mid('m2')},${main.id}`],
+			stepInfo: [
+				{ markerId: main.mid('m1'), micrioId: main.id, duration: 10 },
+				{ markerId: second.mid('s1'), micrioId: second.id, duration: 10 },
+				{ markerId: main.mid('m2'), micrioId: main.id, duration: 0 },
+			],
+		})
+		if (main.bundle.data) {
+			main.bundle.data.markerTours = [tour]
+		}
+		mockJson(/bundle\.json/, { images: [main.bundle, second.bundle] })
+
+		const opened = await openMarkers(main)
+		const { el } = opened.viewer
+		el.state.tour.set(tour)
+		await waitFor(() => el.querySelector('micrio-tour') !== null, 4000, 'tour mounted')
+		expect(el.dataset.videoTourActive).toBe('')
+
+		// Watch the attribute across the cross-image step switch: it must never drop between two video-tour steps.
+		let dropped = false
+		const observer = new MutationObserver(() => {
+			if (!('videoTourActive' in el.dataset)) {
+				dropped = true
+			}
+		})
+		observer.observe(el, { attributes: true, attributeFilter: ['data-video-tour-active'] })
+
+		tour.next?.()
+		await waitFor(() => el.$current?.id === second.id, 8000, 'second image')
+		await waitFor(() => el.$current?.state.$marker?.id === second.mid('s1'), 8000, 'step 2 marker')
+		await settle(4)
+		observer.disconnect()
+
+		expect(dropped).toBe(false)
+		expect(el.dataset.videoTourActive).toBe('')
+
+		// Stepping onto a plain marker step (no videoTour) clears the flag once the outgoing popup tears down.
+		tour.next?.()
+		await waitFor(() => el.$current?.id === main.id, 8000, 'return to main image')
+		await waitFor(() => el.dataset.videoTourActive === undefined, 4000, 'videoTourActive cleared on plain step')
+
+		// Stepping back to a video-tour step sets it again, and closing the tour clears it cleanly.
+		tour.prev?.()
+		await waitFor(() => el.$current?.id === second.id, 8000, 'back to second image')
+		expect(el.dataset.videoTourActive).toBe('')
+
+		el.state.tour.set(undefined)
+		await waitFor(() => el.dataset.videoTourActive === undefined, 4000, 'videoTourActive cleared on tour close')
+		opened.viewer.destroy()
 	})
 })

@@ -43,8 +43,16 @@ uniform float S[MAX_POINT_LIGHTS]; // uPointLightIntensity
 uniform vec4 T; // uFrontRegion (uMin, vMin, fU, fV) — sub-rectangle of the page UV space the front texture occupies
 uniform vec4 U; // uBackRegion
 uniform float V; // uSeeThroughMargins — discard fully transparent margin fragments so pages behind show through
+uniform float W; // uFaceMode (0 = two-sided PaperMesh, 1 = CoverMesh front/sides, -1 = CoverMesh back)
 
 out vec4 o; // fragColor
+
+vec4 s(sampler2D lo, sampler2D hiA, sampler2D hiB, float bA, float bB, vec2 uv) {
+  vec4 f = texture(lo, uv);
+  float k = clamp(bA + bB, 0.0, 1.0);
+  vec4 p = mix(texture(hiA, uv), texture(hiB, uv), k > 0.0 ? bB / k : 0.0);
+  return mix(f, p, k * p.a);
+}
 
 void main() {
   vec3 v = vec3(0.0, 0.70710678, 0.70710678); // V: view direction, normalized (0,1,1)
@@ -59,11 +67,12 @@ void main() {
   // when the region spans it entirely.
   vec4 reg; // region (uMin, vMin, fU, fV)
   vec2 c0; // page UV (sampled space)
-  if (gl_FrontFacing) {
+  bool isFront = W > 0.5 ? true : (W < -0.5 ? false : gl_FrontFacing);
+  if (isFront) {
     c0 = Z;
     reg = T;
   } else {
-    c0 = vec2(1.0 - Z.x, Z.y);
+    c0 = W < -0.5 ? Z : vec2(1.0 - Z.x, Z.y);
     reg = U;
   }
   float mask = 1.0;
@@ -85,27 +94,8 @@ void main() {
   if (V > 0.5 && mask < 0.01) discard;
 
   // Choose base color and texture based on face (blend low-res ↔ A ↔ B hi-res)
-  vec4 x; // texColor
-  vec3 b; // baseColor
-  if (gl_FrontFacing) {
-    vec4 f = texture(F, q); // lowTex
-    vec4 i = texture(H, q); // hiTexA
-    vec4 j = texture(I, q); // hiTexB
-    float k = clamp(L + M, 0.0, 1.0); // blend
-    float r = k > 0.0 ? M / k : 0.0; // bFrac
-    vec4 p = mix(i, j, r); // hiTex
-    x = mix(f, p, k * p.a);
-    b = D;
-  } else {
-    vec4 f = texture(G, q); // lowTex
-    vec4 i = texture(J, q); // hiTexA
-    vec4 j = texture(K, q); // hiTexB
-    float k = clamp(N + O, 0.0, 1.0); // blend
-    float r = k > 0.0 ? O / k : 0.0; // bFrac
-    vec4 p = mix(i, j, r); // hiTex
-    x = mix(f, p, k * p.a);
-    b = E;
-  }
+  vec4 x = isFront ? s(F, H, I, L, M, q) : s(G, J, K, N, O, q);
+  vec3 b = isFront ? D : E;
 
   vec3 g = mix(b, x.rgb * b, x.a); // surfaceColor
 

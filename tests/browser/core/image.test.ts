@@ -355,6 +355,39 @@ describe('MicrioImage zoom levels and tile source', () => {
 		h.destroy()
 	})
 
+	it('uses IIIF tile endpoints for single-file tile bundle images while preserving _dataPath', async () => {
+		const h = harness()
+		// 'aJbcdef' packs 32 ('J') -> bundle, 2D, r2, webp
+		const opened = await h.openInfo({
+			id: 'aJbcdef',
+			width: 2200,
+			height: 1400,
+			tileSize: 1024,
+			path: 'https://r2.micr.io/',
+		})
+		expect(opened.$info.isBundle).toBe(true)
+		expect(opened.$info.isDeepZoom).toBe(false)
+		expect(opened._dataPath).toBe('https://r2.micr.io/')
+		expect(opened._getTileSrc(0, 0, 0)).toBe('https://iiif.micr.io/aJbcdef/0,0,1024,1024/1024,1024/0/default.webp')
+		expect(opened._getTileSrc(0, 2, 0)).toBe('https://iiif.micr.io/aJbcdef/2048,0,152,1024/152,1024/0/default.webp')
+		expect(opened._getTileSrc(1, 0, 0, 3)).toBe('https://iiif.micr.io/aJbcdef/3/0,0,2048,1400/1024,700/0/default.webp')
+		h.destroy()
+
+		const h2 = harness()
+		const customBase = await h2.openInfo({
+			id: 'aJbcdef',
+			tilesId: 'aNbcdef',
+			iiifBase: 'http://localhost:6141/v4/iiif/',
+			width: 2048,
+			height: 1024,
+			tileSize: 1024,
+		})
+		expect(customBase._getTileSrc(0, 1, 0)).toBe(
+			'http://localhost:6141/v4/iiif/aNbcdef/1024,0,1024,1024/1024,1024/0/default.webp',
+		)
+		h2.destroy()
+	})
+
 	it('refuses to build a tile URL for a 360 video thumbnail', async () => {
 		const h = harness()
 		// Open a harmless image first, so the assertion happens on a live image rather than

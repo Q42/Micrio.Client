@@ -22,15 +22,15 @@ import type { Readable, Subscriber } from '$core/store'
  * @author Marcel Duin <marcel@micr.io>
  */
 
-/** The only shape the runtime requires: a discriminant that effects can key on. */
+/** The only shape the runtime requires: a discriminant that effects can key on. @internal */
 export interface MachineState {
 	readonly phase: string
 }
 
-/** Returns the next state, or `null` when the event does not apply. */
+/** Returns the next state, or `null` when the event does not apply. @internal */
 export type MachineReducer<S extends MachineState, E, C> = (state: Readonly<S>, event: E, context: C) => S | null
 
-/** The arguments every effect receives. */
+/** The arguments every effect receives. @internal */
 export interface MachineArgs<S extends MachineState, E, C> {
 	readonly state: Readonly<S>
 	readonly previous: Readonly<S>
@@ -39,7 +39,7 @@ export interface MachineArgs<S extends MachineState, E, C> {
 	readonly signal: AbortSignal
 }
 
-/** Configuration for {@link createMachine}. */
+/** Configuration for {@link createMachine}. @internal */
 export interface MachineOptions<S extends MachineState, E, C> {
 	initial: S
 	context: C
@@ -50,7 +50,7 @@ export interface MachineOptions<S extends MachineState, E, C> {
 	enter?: Partial<Record<S['phase'], (args: MachineArgs<S, E, C>) => void | Promise<void>>>
 }
 
-/** The read-only machine surface. */
+/** The read-only machine surface. @internal */
 export interface Machine<S extends MachineState, E> extends Readable<S> {
 	readonly $state: S
 	send: (event: E) => void

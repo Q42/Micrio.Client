@@ -19,11 +19,6 @@ micrio-details summary {
 micrio-details summary::-webkit-details-marker {
 	display: none;
 }
-micrio-details small {
-	display: block;
-	font-style: italic;
-	font-weight: 400;
-}
 micrio-details details > * {
 	margin: 0;
 	overflow: hidden;

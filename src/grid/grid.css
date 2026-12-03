@@ -1,5 +1,5 @@
 micrio-grid {
-	position: fixed;
+	position: absolute;
 	top: 0;
 	left: 0;
 	width: 100%;
@@ -43,5 +43,13 @@ micrio-grid .close {
 	top: var(--micrio-border-margin);
 	right: var(--micrio-border-margin);
 	z-index: 2;
+	pointer-events: auto;
+}
+micrio-main > micrio-button.grid-reset {
+	position: absolute;
+	display: block;
+	top: var(--micrio-border-margin);
+	right: var(--micrio-border-margin);
+	z-index: 3;
 	pointer-events: auto;
 }

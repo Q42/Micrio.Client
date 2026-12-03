@@ -10,9 +10,6 @@ import './error.css'
 
 /** Custom element displaying an error message */
 class MicrioError extends MicrioElement<ErrorProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-error'
-
 	/** @internal */
 	protected _render() {
 		this.replaceChildren()
@@ -23,4 +20,4 @@ class MicrioError extends MicrioElement<ErrorProps> {
 	}
 }
 
-customElements.define(MicrioError.tag, MicrioError)
+customElements.define('micrio-error', MicrioError)

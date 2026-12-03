@@ -3,9 +3,11 @@ import { MicrioElement } from '$core/component'
 import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import type { HTMLMicrioElement } from '$core/element'
-import { get } from '$core/store'
+import { get, tick } from '$core/store'
 import { i18n } from '$core/i18n/strings'
 import { DataLoader } from '$utils/dataLoader'
+import { setVideoTourActive } from '$media/videotour'
+import { zoomOutBeforePageTransition } from './zoom-out'
 import '$ui/button'
 import '$media/media'
 
@@ -19,10 +21,6 @@ import './tour.css'
 
 /** Web component that displays marker-based or video tours with navigation controls. @internal */
 export class MicrioTour extends MicrioElement<TourProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-tour'
-
-	#props: Partial<TourProps> = {}
 	#currentStep = 0
 	/** The viewer, captured at mount: `_getMicrio()` is unavailable once the layout removes this element. */
 	#micrio: HTMLMicrioElement | undefined
@@ -35,7 +33,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 			return
 		}
 		this.#stopped = true
-		const { tour } = this.#props
+		const { tour } = this._props
 		if (!tour) {
 			return
 		}
@@ -43,12 +41,13 @@ export class MicrioTour extends MicrioElement<TourProps> {
 		if ('steps' in tour) {
 			tour.next = undefined
 			tour.prev = undefined
+			tour.goto = undefined
 		}
 	}
 
 	/** @internal */
 	_onMount() {
-		const { tour } = this.#props
+		const { tour } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !tour) {
 			return
@@ -64,6 +63,9 @@ export class MicrioTour extends MicrioElement<TourProps> {
 			id
 				? (micrio._canvases.find((c: MicrioImage) => c.id === id) ?? micrio.gallery?._images.find((i) => i.id === id))
 				: undefined
+
+		const resolveStepMarker = (si: Models.ImageData.MarkerTourStepInfo): Models.ImageData.Marker | undefined =>
+			findImage(si.micrioId)?.$data?.markers?.find((m) => m.id === si.markerId) ?? DataLoader._getStepMarker(si)
 
 		if (isVideoTour) {
 			const vt = tour
@@ -103,24 +105,60 @@ export class MicrioTour extends MicrioElement<TourProps> {
 			const mt = tour
 			mt.currentStep ??= mt.initialStep ?? 0
 			this.#currentStep = mt.currentStep
-			const { stepInfo } = mt
+			const fallbackImageId = micrio.$current?.id || micrio.gallery?._images[0]?.id || ''
+			const stepInfo: Models.ImageData.MarkerTourStepInfo[] =
+				mt.stepInfo ??
+				(mt.steps ?? []).map((s) => {
+					const [markerId, micrioId] = s.split(',')
+					return { markerId, micrioId: micrioId || fallbackImageId, duration: 0 }
+				})
 			// Resolved from the image the tour is *authored* on, like `micrio-marker-popup` does:
 			// a tour that crosses images would otherwise read it from whichever image is shown,
 			// and the two components would disagree about whether the controls move into the popup.
-			const authored = micrio._canvases.find((c) => c.$data?.markerTours?.find((t) => t.id === mt.id))
-			const tourControlsInPopup = Boolean((authored ?? micrio.$current)?.$settings?._markers?.tourControlsInPopup)
-			const keepPopupsDuringTour = Boolean(
-				(authored ?? micrio.$current)?.$settings?._markers?.keepPopupsDuringTourTransitions,
-			)
+			const authored =
+				micrio._canvases.find((c) => c.$data?.markerTours?.find((t) => t.id === mt.id)) ??
+				micrio.gallery?._images.find((i) => i.$data?.markerTours?.find((t) => t.id === mt.id))
+			const cachedAuthoredSettings = !authored
+				? stepInfo
+						.map((si) => DataLoader._getBundleImageSync(si.micrioId))
+						.find((b) => b?.data?.markerTours?.some((t) => t.id === mt.id))?.settings?._markers
+				: undefined
+			const authoredMarkerSettings =
+				authored?.$settings?._markers ?? cachedAuthoredSettings ?? micrio.$current?.$settings?._markers
+			const tourControlsInPopup = Boolean(authoredMarkerSettings?.tourControlsInPopup)
+			const keepPopupsDuringTour = Boolean(authoredMarkerSettings?.keepPopupsDuringTourTransitions)
+
+			// Hold `data-video-tour-active` across step switches between video-tour steps so
+			// the outgoing popup's teardown and the incoming audio's load do not flash the
+			// regular zoom controls or drop the tour bar's fullscreen button.
+			const syncVideoTourStep = (si: Models.ImageData.MarkerTourStepInfo | undefined, deferIfUnknown = false) => {
+				if (!si) {
+					setVideoTourActive(micrio, this, false)
+					return
+				}
+				const stepMarker = resolveStepMarker(si)
+				if (stepMarker) {
+					setVideoTourActive(micrio, this, Boolean(stepMarker.videoTour))
+				} else if (si.duration > 0) {
+					setVideoTourActive(micrio, this, true)
+				} else if (!deferIfUnknown) {
+					setVideoTourActive(micrio, this, false)
+				}
+			}
+			this._addCleanup(() => {
+				setVideoTourActive(micrio, this, false)
+			})
 
 			const openStep = async (prevIdx: number, newIdx: number) => {
-				const si = stepInfo?.[newIdx]
+				const si = newIdx >= 0 ? stepInfo.at(newIdx) : undefined
 				if (!si) {
 					return
 				}
 
+				syncVideoTourStep(si, true)
+
 				// Clear previous step's marker before navigating
-				const prevSi = stepInfo?.[prevIdx]
+				const prevSi = prevIdx >= 0 ? stepInfo.at(prevIdx) : undefined
 				if (prevSi?.micrioId) {
 					const prevImg = findImage(prevSi.micrioId)
 					const prevMarker = prevImg ? get(prevImg.state.marker) : undefined
@@ -140,9 +178,16 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					micrio.state.popover.set(undefined)
 				}
 
+				if (mt.zoomOutBeforeTransition && si.micrioId) {
+					await zoomOutBeforePageTransition(micrio, mt, si.micrioId)
+					if (!this.isConnected || this.#currentStep !== newIdx) {
+						return
+					}
+				}
+
 				// If the new step has a video tour, use its first timeline viewport as the start view
 				let startView: Models.Camera.View | undefined
-				const marker = DataLoader._getStepMarker(si)
+				const marker = resolveStepMarker(si)
 				if (marker?.videoTour) {
 					const { lang } = micrio
 					const vt = marker.videoTour
@@ -152,10 +197,47 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					}
 				}
 
-				const img =
-					si.micrioId && micrio.$current?.id !== si.micrioId
-						? await micrio.open(si.micrioId, { startView })
-						: micrio.$current
+				const activeGrid = micrio.gallery?.grid
+				const gridImg = activeGrid && si.micrioId ? activeGrid.getImage(si.micrioId) : undefined
+				let img: MicrioImage | undefined
+				if (activeGrid && gridImg) {
+					const stayInGrid = Boolean(
+						si.gridView ||
+						marker?.data?._meta?.gridView ||
+						marker?.data?._meta?.gridAction ||
+						marker?.data?.gridEffect !== undefined,
+					)
+					if (stayInGrid) {
+						if (activeGrid.$focussed && (si.gridView || marker?.data?._meta?.gridView)) {
+							activeGrid.blur()
+						}
+						if (!get(activeGrid._markersShown).includes(gridImg)) {
+							activeGrid._markersShown.set([gridImg])
+						}
+						await tick()
+						img = gridImg
+					} else {
+						if (get(activeGrid._markersShown).length > 0) {
+							activeGrid._markersShown.set([])
+						}
+						if (activeGrid.$focussed !== gridImg) {
+							await activeGrid.gridFocus(gridImg, {
+								view: startView,
+								transition: marker?.data?.gridTourTransition,
+							})
+						}
+						img = gridImg
+					}
+				} else {
+					img =
+						si.micrioId && micrio.$current?.id !== si.micrioId
+							? await micrio.open(si.micrioId, { startView })
+							: micrio.$current
+				}
+				if (!this.isConnected || this.#currentStep !== newIdx) {
+					return
+				}
+				syncVideoTourStep(si, false)
 				// Don't re-set (and thereby close/re-open) a marker that is already the active one
 				const active = img && get(img.state.marker)
 				const activeId = typeof active === 'string' ? active : active?.id
@@ -180,6 +262,20 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					this.#currentStep--
 					mt.currentStep = this.#currentStep
 					void openStep(prev, this.#currentStep)
+					renderControls()
+				}
+			}
+
+			mt.goto = (step: number) => {
+				if (mt.steps.length === 0) {
+					return
+				}
+				const target = Math.max(0, Math.min(mt.steps.length - 1, Math.floor(step)))
+				if (target !== this.#currentStep) {
+					const prev = this.#currentStep
+					this.#currentStep = target
+					mt.currentStep = target
+					void openStep(prev, target)
 					renderControls()
 				}
 			}
@@ -255,6 +351,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 					if (idx >= 0 && idx !== this.#currentStep) {
 						this.#currentStep = idx
 						mt.currentStep = idx
+						syncVideoTourStep(stepInfo.at(idx), false)
 						renderControls()
 					}
 				}),
@@ -279,6 +376,7 @@ export class MicrioTour extends MicrioElement<TourProps> {
 				// uses the viewer captured at mount.
 				this.#stopTour()
 				if (isMarkerTour) {
+					setVideoTourActive(micrio, this, false)
 					const mt = tour
 					const si = mt.stepInfo?.[this.#currentStep]
 					if (si) {
@@ -286,6 +384,9 @@ export class MicrioTour extends MicrioElement<TourProps> {
 						if (img) {
 							img.state.marker.set(undefined)
 						}
+					}
+					if (micrio.gallery?.grid && get(micrio.gallery.grid._markersShown).length > 0) {
+						micrio.gallery.grid._markersShown.set([])
 					}
 					// A stopped tour forgets its step, so starting it again — from the toolbar,
 					// for instance — begins at its first step instead of resuming the old one.
@@ -306,11 +407,6 @@ export class MicrioTour extends MicrioElement<TourProps> {
 
 	/** True once `tour-stop` has been reported for this element, so it fires exactly once. */
 	#stopped = false
-
-	/** @internal */
-	_setProps(props: Partial<TourProps>) {
-		Object.assign(this.#props, props)
-	}
 }
 
-customElements.define(MicrioTour.tag, MicrioTour)
+customElements.define('micrio-tour', MicrioTour)

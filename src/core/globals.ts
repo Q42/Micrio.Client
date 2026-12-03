@@ -18,8 +18,11 @@ export const BASEPATH_V5 = 'https://r2.micr.io/'
  */
 export const BASEPATH_V5_EU = 'https://eu.micr.io/'
 
-/** Detect the active Micrio TLD from the hosting domain. @internal */
-function getMicrioTLD(): string {
+/** Resolve an explicit `data-env` value or the hosting domain to a Micrio TLD. @internal */
+function getMicrioTLD(env?: string | null): string {
+	if (env === 'micrio.dev' || env === 'micr.io') {
+		return env
+	}
 	try {
 		const h = location.hostname
 		if (h.endsWith('micrio.dev')) {
@@ -32,11 +35,23 @@ function getMicrioTLD(): string {
 	return 'micr.io'
 }
 
-/** The active Micrio top-level domain (`micr.io`, `micrio.net`, or `micrio.dev`). @internal */
-export const MICRIO_TLD: string = getMicrioTLD()
+/** The active Micrio top-level domain (`micr.io`, `micrio.net`, or `micrio.dev`). */
+const initialEnv =
+	typeof document !== 'undefined' ? document.querySelector<HTMLElement>('micr-io[data-env]')?.dataset.env : undefined
+const MICRIO_TLD: string = getMicrioTLD(initialEnv)
 
 /** Base URL for the viewer data API (info.json, album JSON, spaces JSON). @internal */
-export const VIEWER_BASE = `https://viewer.${MICRIO_TLD}/`
+export let VIEWER_BASE = `https://viewer.${MICRIO_TLD}/`
+
+/** Base URL for the Micrio IIIF Image API service. @internal */
+export let IIIF_BASE = `https://iiif.${MICRIO_TLD}`
+
+/** Override the active Micrio TLD (e.g. from `<micr-io data-env="micrio.dev">`). @internal */
+export function _setMicrioEnv(env: string): void {
+	const tld = getMicrioTLD(env)
+	VIEWER_BASE = `https://viewer.${tld}/`
+	IIIF_BASE = `https://iiif.${tld}`
+}
 
 /** Default tile size used throughout the application when none is specified by the bundle. @internal */
 export const DEFAULT_TILE_SIZE = 1024
@@ -108,6 +123,7 @@ export const ATTRIBUTE_OPTIONS: {
 		'data-start': { f: 'gallery.startId' }, // Starting image ID for gallery
 		'data-gallery-sort': { f: 'gallery.sort' }, // Gallery sorting ('name', '-created', etc.)
 		'data-gallery-type': { f: 'gallery.type' }, // Gallery type ('swipe', 'switch', 'grid')
+		'data-embeds-inside-gl': { f: 'embedsInsideGl' }, // Embed rendering mode ('auto', 'true', 'false')
 	},
 
 	BOOLEANS: {

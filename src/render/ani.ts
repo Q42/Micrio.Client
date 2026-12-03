@@ -336,7 +336,7 @@ export default class Ani {
 		// look-ahead window moving with the active frame from there.
 		if (this.#omniDelta) {
 			this.#omniPreloadIdx = this.#omniStartIdx
-			this.#canvas._micrioImage?.omni?.preloadDirection(this.#omniStartIdx, this.#omniDelta > 0 ? 1 : -1)
+			this.#canvas._micrioImage?.omni?._preloadDirection(this.#omniStartIdx, this.#omniDelta > 0 ? 1 : -1)
 		}
 
 		this.stop()
@@ -471,7 +471,7 @@ export default class Ani {
 					}
 					if (idx !== this.#omniPreloadIdx) {
 						this.#omniPreloadIdx = idx
-						this.#canvas._micrioImage?.omni?.preloadDirection(idx, this.#omniDelta > 0 ? 1 : -1)
+						this.#canvas._micrioImage?.omni?._preloadDirection(idx, this.#omniDelta > 0 ? 1 : -1)
 					}
 					this.#canvas._setActiveImage(idx, 0)
 				}

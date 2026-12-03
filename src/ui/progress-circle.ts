@@ -20,10 +20,6 @@ import './progress-circle.css'
 
 /** Web component that displays a circular progress indicator. */
 class MicrioProgressCircle extends MicrioElement<ProgressCircleProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-progress-circle'
-
-	#props: ProgressCircleProps = {}
 	#progressCircle!: SVGCircleElement
 
 	/** @internal */
@@ -47,25 +43,17 @@ class MicrioProgressCircle extends MicrioElement<ProgressCircleProps> {
 
 		this.append(svg)
 		this.#progressCircle = pc
-		this.#update()
 	}
 
 	/** @internal */
-	_setProps(props: Partial<ProgressCircleProps>) {
-		Object.assign(this.#props, props)
-		if (this.isConnected) {
-			this.#update()
-		}
-	}
-
-	#update() {
+	protected _render() {
 		if (this.#progressCircle === undefined) {
 			return
 		}
-		const p = this.#props.progress ?? 0
+		const p = this._props.progress ?? 0
 		const offset = CIRC * (1 - p)
 		this.#progressCircle.setAttribute('stroke-dashoffset', `${offset}px`)
 	}
 }
 
-customElements.define(MicrioProgressCircle.tag, MicrioProgressCircle)
+customElements.define('micrio-progress-circle', MicrioProgressCircle)

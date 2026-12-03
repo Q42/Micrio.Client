@@ -42,9 +42,11 @@ if (npmPublish) {
 		console.log('\nError: enter your one-time-password using --otp to publish to NPM')
 		process.exit(1)
 	}
+	const tag = version.match(/-([a-zA-Z]+)/)?.[1]
+	const tagFlag = tag ? ` --tag ${tag}` : ''
 	// Publish to NPM registry
-	process.stdout.write('\nPublishing to NPM registry... ')
-	await run(`npm publish ./public/dist --access public --no-git-checks --otp ${otp}`).catch(error)
+	process.stdout.write(`\nPublishing ${version} to NPM registry${tag ? ` with --tag ${tag}` : ''}... `)
+	await run(`npm publish ./public/dist --access public --no-git-checks${tagFlag} --otp ${otp}`).catch(error)
 	console.log('done.\n')
 }
 
@@ -105,10 +107,8 @@ for (const [bucket, domain, endpoint] of [
 await sequentially(uploadTasks)
 
 if (npmPublish) {
-	// When all is succesful, bump the current version number
-	const tv = version.split('.')
-	tv[2]++
-	const newVersion = tv.join('.')
+	// When all is successful, bump the trailing version number (patch or prerelease counter)
+	const newVersion = /\d+$/.test(version) ? version.replace(/\d+$/, (n) => `${Number(n) + 1}`) : `${version}.1`
 
 	for (const json of ['package.json', './public/dist/package.json']) {
 		fs.writeFileSync(json, fs.readFileSync(json, 'utf-8').replace(/"version": ".*"/m, `"version": "${newVersion}"`))

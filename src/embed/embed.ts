@@ -7,6 +7,7 @@ import { get } from '$core/store'
 import { Browser } from '$utils/browser'
 import { GLEmbedVideo } from '$media/embedvideo'
 import { embedPresentation, type EmbedPresentation } from './presentation'
+import { applyEmbedEditorChange, interceptEditorSelect } from '$editor/bridge'
 
 /** Properties for configuring an embed element (image, video, iframe, or GL content). @internal */
 export interface EmbedProps {
@@ -22,11 +23,6 @@ import { randomUUID } from '$utils/id'
 
 /** Custom element that renders an embed (image, video, iframe, or GL-embedded Micrio image) positioned within a Micrio scene. */
 class MicrioEmbed extends MicrioElement<EmbedProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-embed'
-
-	#props: Partial<EmbedProps> = {}
-
 	#micrio!: HTMLMicrioElement
 	#info!: Models.ImageInfo.ImageInfo
 	#glImage?: MicrioImage
@@ -106,7 +102,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 
 	/** @internal */
 	_onMount() {
-		const { embed, image, marker } = this.#props
+		const { embed, image, marker } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !embed || !image) {
 			return
@@ -125,12 +121,10 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 
 		const { grid } = image
 		if (grid !== undefined) {
-			// The stores emit synchronously, i.e. before #buildDOM creates the overlay,
-			// so the initial state is applied again right after the overlay exists.
-			this._watch(grid._focussed, () => {
+			this._watchLater(grid._focussed, () => {
 				this.#syncGridInactive()
 			})
-			this._watch(grid._markersShown, () => {
+			this._watchLater(grid._markersShown, () => {
 				this.#syncGridInactive()
 			})
 		}
@@ -158,7 +152,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		// - 'false': force every embed to be rendered as HTML.
 		// Embeds that can't be rendered in WebGL (iframes, src-only images, videos
 		// with controls or alpha transparency) still fall back to HTML in any mode.
-		const glAttrValue = this.#micrio.dataset.embedsInsideGl
+		const glAttrValue = this.#micrio.dataset.embedsInsideGl ?? image.$settings.embedsInsideGl
 		const glMode: Models.Attributes.EmbedGLMode =
 			glAttrValue === 'true' || glAttrValue === 'false' ? glAttrValue : 'auto'
 		const forceGL = glMode === 'true'
@@ -186,6 +180,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 			clickAction: Boolean(embed.clickAction),
 			frameSrc: Boolean(embed.frameSrc),
 			hasMarker: Boolean(marker),
+			editMode: get(this.#micrio.editMode),
 		})
 		this.#href = embed.clickAction === 'href' ? embed.clickTarget : undefined
 		this.#hrefBlankTarget = Boolean(this.#href && embed.clickTargetBlank)
@@ -221,14 +216,13 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		const moveSrc = camOwner !== undefined && camOwner !== image ? camOwner : image
 
 		if (this.#hasHtml || Boolean(embed.video?.pauseWhenSmallerThan) || Boolean(embed.video?.pauseWhenLargerThan)) {
-			// Cache the emitted values and reposition directly. Store updates happen
-			// inside the render frame, so this stays in-phase with the draw and never
-			// needs its own animation frame.
-			this._watch(moveSrc.state.view, (v) => {
+			this.#view = get(moveSrc.state.view)
+			this.#viewport = get(moveSrc._viewport)
+			this._watchLater(moveSrc.state.view, (v) => {
 				this.#view = v
 				this.#applyPosition()
 			})
-			this._watch(moveSrc._viewport, (v) => {
+			this._watchLater(moveSrc._viewport, (v) => {
 				this.#viewport = v
 				this.#applyPosition()
 			})
@@ -244,7 +238,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	 * overlay exists.
 	 */
 	#syncGridInactive() {
-		const { image } = this.#props
+		const { image } = this._props
 		const grid = image?.grid
 		if (!image || !grid) {
 			return
@@ -255,7 +249,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	}
 
 	#readPlacement() {
-		const { embed } = this.#props
+		const { embed } = this._props
 		if (!embed) {
 			return
 		}
@@ -433,7 +427,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	 */
 	#applyContentSize() {
 		const el = this.#contentEl
-		const { embed } = this.#props
+		const { embed } = this._props
 		if (!el || !embed) {
 			return
 		}
@@ -453,8 +447,9 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 			return
 		}
 		if (el instanceof HTMLIFrameElement) {
-			el.width = String(Math.round(this.#w * this.#info.width))
-			el.height = String(Math.round(this.#h * this.#info.height))
+			el.width = String(Math.max(1, Math.round((this.#w * this.#info.width) / this.#s)))
+			el.height = String(Math.max(1, Math.round((this.#h * this.#info.height) / this.#s)))
+			el.style.setProperty('--scale', this.#is360 ? '1' : String(this.#s))
 			return
 		}
 		el.style.cssText = this.#buttonStyle
@@ -473,9 +468,10 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		if (!video) {
 			return
 		}
+		const hasH265Fallback = Boolean(video.transparent && video.hasH265 && video.src?.endsWith('.webm'))
 		const vid = createElement('video', {
 			props: {
-				src: video.src,
+				...(hasH265Fallback ? {} : { src: video.src }),
 				controls: video.controls,
 				loop: video.loop && (!video.loopAfter || video.loopAfter <= 0),
 				muted: video.muted,
@@ -483,17 +479,22 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 				crossOrigin: 'anonymous',
 				preload: 'metadata',
 			},
-			children:
-				video.transparent && video.hasH265 && video.src?.endsWith('.webm')
-					? [
-							createElement('source', {
-								props: {
-									src: video.src.replace('.webm', '.mp4'),
-									type: 'video/mp4;codecs=hvc1',
-								},
-							}),
-						]
-					: undefined,
+			children: hasH265Fallback
+				? [
+						createElement('source', {
+							props: {
+								src: video.src.replace('.webm', '.mp4'),
+								type: 'video/mp4;codecs=hvc1',
+							},
+						}),
+						createElement('source', {
+							props: {
+								src: video.src,
+								type: 'video/webm',
+							},
+						}),
+					]
+				: undefined,
 		})
 
 		this.#figureEl = createElement('figure', {
@@ -504,8 +505,8 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		this.#contentEl = vid
 		this.#applyContentSize()
 
-		if (embed.id && this.#props.image) {
-			this.#props.image._setEmbedMediaElement(embed.id, vid)
+		if (embed.id && this._props.image) {
+			this._props.image._setEmbedMediaElement(embed.id, vid)
 		}
 
 		if (video.loop && video.loopAfter != null && video.loopAfter > 0) {
@@ -544,7 +545,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	}
 
 	#printInsideGL() {
-		const { embed, image } = this.#props
+		const { embed, image } = this._props
 		if (!embed || !image) {
 			return
 		}
@@ -566,11 +567,12 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 					// An embed may carry its own bucket/file target (other org,
 					// self-hosted, `external/…`); the parent is only the default.
 					path: embed.path ?? this.#info.tileBasePath ?? this.#info.path,
+					iiifBase: embed.iiifBase ?? this.#info.iiifBase,
 					isSingle: Boolean(embed.video) || Boolean(embed.isSingle),
 					isVideo: Boolean(embed.video),
 				},
 				{
-					_360: { rotX: this.#rotX, rotY: this.#rotY, rotZ: this.#rotZ },
+					_360: { rotX: this.#rotX, rotY: this.#rotY, rotZ: this.#rotZ, ...(this.#s !== 1 ? { scale: this.#s } : {}) },
 				},
 				embed.area,
 				{ opacity, asImage: false },
@@ -587,7 +589,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	}
 
 	#applyPosition() {
-		const { embed, image } = this.#props
+		const { embed, image } = this._props
 		if (!embed || !image) {
 			return
 		}
@@ -595,18 +597,23 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 			return
 		}
 
-		const vp = this.#viewport
-		const view = this.#view
+		const hasPauseRange = Boolean(embed.video?.pauseWhenSmallerThan || embed.video?.pauseWhenLargerThan)
+		let directW: number | undefined
+		if (!this.#isMat || hasPauseRange) {
+			const vp = this.#viewport
+			const view = this.#view
 
-		if (view && vp && vp[2] > 0 && vp[3] > 0 && view[2] > 0 && view[3] > 0) {
-			this.#x = vp[0] + ((this.#cX - view[0]) / view[2]) * vp[2]
-			this.#y = vp[1] + ((this.#cY - view[1]) / view[3]) * vp[3]
-			this.#scaleVal = vp[2] / (view[2] * this.#info.width)
-		} else {
-			const coo = image.camera._getXYDirect(this.#cX, this.#cY)
-			this.#x = coo[0]
-			this.#y = coo[1]
-			this.#scaleVal = coo[2]
+			if (view && vp && vp[2] > 0 && vp[3] > 0 && view[2] > 0 && view[3] > 0) {
+				this.#x = vp[0] + ((this.#cX - view[0]) / view[2]) * vp[2]
+				this.#y = vp[1] + ((this.#cY - view[1]) / view[3]) * vp[3]
+				this.#scaleVal = vp[2] / (view[2] * this.#info.width)
+			} else {
+				const coo = image.camera._getXYDirect(this.#cX, this.#cY)
+				this.#x = coo[0]
+				this.#y = coo[1]
+				this.#scaleVal = coo[2]
+				directW = coo[3]
+			}
 		}
 
 		if (this.#container) {
@@ -661,7 +668,8 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 				// non-negative depth `w` — the same test `<micrio-marker>` uses for its
 				// own `behind` class.
 				if (this.#is360) {
-					c.classList.toggle('behind', image.camera._getXYDirect(this.#cX, this.#cY)[3] >= 0)
+					const w = directW ?? image.camera._getXYDirect(this.#cX, this.#cY)[3]
+					c.classList.toggle('behind', w >= 0)
 				}
 			} else {
 				if (this.#hidden) {
@@ -701,38 +709,28 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		if ((embed.video?.pauseWhenSmallerThan || embed.video?.pauseWhenLargerThan) && this.#w) {
 			this.#paused = this.#shouldPause()
 			const glVideo = this.#glVideo
-			const vid = glVideo?._vid
-			if (glVideo && vid) {
-				if (this.#paused) {
-					if (!vid.paused) {
-						vid.pause()
-					}
-				} else if (vid.paused) {
+			if (glVideo?._vid) {
+				this.#applyVideoPaused(glVideo._vid, image, () => {
 					glVideo._cancelTimeout()
-					if (image?.$settings?.embedRestartWhenShown) {
-						vid.currentTime = 0
-					}
-					void vid.play()
-				}
+				})
 			}
-			this.#syncVideoPause(image)
+			if (this.#videoEl) {
+				if (this.#figureEl && this.#pausedUI !== this.#paused) {
+					this.#pausedUI = this.#paused
+					this.#figureEl.classList.toggle('paused', this.#paused)
+				}
+				this.#applyVideoPaused(this.#videoEl, image)
+			}
 		}
 	}
 
-	#syncVideoPause(image: MicrioImage) {
-		const v = this.#videoEl
-		if (!v) {
-			return
-		}
-		if (this.#figureEl && this.#pausedUI !== this.#paused) {
-			this.#pausedUI = this.#paused
-			this.#figureEl.classList.toggle('paused', this.#paused)
-		}
+	#applyVideoPaused(v: HTMLVideoElement, image: MicrioImage, beforePlay?: () => void) {
 		if (this.#paused) {
 			if (!v.paused) {
 				v.pause()
 			}
 		} else if (v.paused) {
+			beforePlay?.()
 			if (image?.$settings?.embedRestartWhenShown) {
 				v.currentTime = 0
 			}
@@ -741,7 +739,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	}
 
 	#shouldPause(): boolean {
-		const { embed } = this.#props
+		const { embed } = this._props
 		if (!embed) {
 			return !this.#autoplay
 		}
@@ -766,39 +764,56 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		)
 	}
 
-	#click = () => {
-		const { embed, image, marker } = this.#props
+	#click = (e: Event) => {
+		const { embed, image, marker } = this._props
 		if (!embed) {
+			return
+		}
+		if (get(this.#micrio.editMode)) {
+			if (e.type === 'keydown' && e instanceof KeyboardEvent && e.key !== 'Enter' && e.key !== ' ') {
+				return
+			}
+			e.preventDefault()
+			e.stopPropagation()
+			interceptEditorSelect(this.#micrio, 'embed', embed)
 			return
 		}
 		const markerId = embed.clickAction === 'markerId' ? embed.clickTarget : marker?.id
 		if (!markerId || !image || this.#href) {
 			return
 		}
+		if (image.$settings._markers?.noMarkerActions) {
+			return
+		}
 		image.state.marker.set(markerId)
 	}
 
 	#onChange = (e: Event) => {
-		const { embed } = this.#props
-		if (embed !== undefined && hasObjectDetail(e)) {
-			Object.assign(embed, e.detail)
-		}
+		const { embed } = this._props
+		applyEmbedEditorChange(this, embed, this.#container, e)
 		this.#readPlacement()
 		this.#applyContentSize()
 		this.#syncMatrixBox()
+		if (this.#glVideo?._vid && embed?.video) {
+			if (typeof embed.video.muted === 'boolean') {
+				this.#glVideo._vid.muted = embed.video.muted
+			}
+			if (typeof embed.video.loop === 'boolean' && !embed.video.loopAfter) {
+				this.#glVideo._vid.loop = embed.video.loop
+			}
+		}
 		// A WebGL embed is placed through its camera, not an overlay.
 		const gl = this.#glImage
 		if (gl !== undefined && embed !== undefined) {
 			gl.camera.setArea(embed.area)
 			gl.camera.setRotation(this.#rotX, this.#rotY, this.#rotZ)
+			if (gl._placed && this._props.image) {
+				const opacity = embed.hideWhenPaused && this.#paused ? 0 : (embed.opacity ?? 1)
+				this._props.image.engine._fadeImage(gl, opacity)
+			}
 		}
 		// Editor-driven change: apply immediately (outside the render frame).
 		this.#applyPosition()
-	}
-
-	/** @internal */
-	_setProps(props: Partial<EmbedProps>) {
-		Object.assign(this.#props, props)
 	}
 
 	/** @internal */
@@ -812,7 +827,7 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 		this.#glVideo?._unmount()
 		this.#glVideo = undefined
 
-		const { embed, image } = this.#props
+		const { embed, image } = this._props
 		if (this.#glImage !== undefined && image !== undefined) {
 			// Keep the sub-image on the parent so a rebuild or a re-connect that mounts this
 			// embed again can re-adopt it; the next sweep releases it when nothing claims it.
@@ -832,13 +847,4 @@ class MicrioEmbed extends MicrioElement<EmbedProps> {
 	}
 }
 
-/**
- * True when `e` carries a usable object `detail` payload (e.g. an editor-driven
- * property update dispatched as a CustomEvent). The check is runtime-driven
- * because the event is also dispatched by external code.
- */
-function hasObjectDetail(e: Event): e is Event & { detail: object } {
-	return 'detail' in e && e.detail !== undefined && e.detail !== null && typeof e.detail === 'object'
-}
-
-customElements.define(MicrioEmbed.tag, MicrioEmbed)
+customElements.define('micrio-embed', MicrioEmbed)

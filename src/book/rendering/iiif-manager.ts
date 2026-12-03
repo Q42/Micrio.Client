@@ -10,8 +10,11 @@ import {
 } from '../core/settings'
 import type { Models } from '$types/models'
 
-type DownloadState = 'idle' | 'pending' | 'downloading' | 'fading' | 'done'
+type DownloadState = 'idle' | 'pending' | 'downloading' | 'fading' | 'done' | 'failed'
 type FadeType = 'in' | 'cross'
+
+/** Max consecutive fetch failures before a page side stops retrying until evicted/rebound. */
+const IIIF_MAX_RETRIES = 3
 
 /** The two sides of a page: front (0) and back (1). */
 const SIDES = [0, 1] as const
@@ -32,9 +35,12 @@ interface PageSideState {
 	_fadeType: FadeType
 	_activeSlot: 0 | 1
 	_imageId: string
+	_baseUrl: string
 	_originalWidth: number
+	_retries: number
 }
 
+/** @internal */
 export class IIIFTextureManager {
 	/** Set by the host so the manager can request a redraw when it has something new to show. */
 	_onRequestFrame: (() => void) | null = null
@@ -44,6 +50,8 @@ export class IIIFTextureManager {
 	#states: PageSideState[][] = []
 	#pageCount = 0
 	#pageIdxes: number[][] = []
+	/** Last-pushed `[fbA, fbB, bbA, bbB]` blends per page so unchanged pages skip `_setPageBlend`. */
+	#lastBlends: Float32Array = new Float32Array(0)
 
 	constructor(renderer: PaperRenderer, baseUrl?: string) {
 		this.#renderer = renderer
@@ -53,12 +61,13 @@ export class IIIFTextureManager {
 	_init(images: Models.ImageInfo.ImageInfo[], pageCount: number, pageIdxes: number[][]): void {
 		this.#pageCount = pageCount
 		this.#pageIdxes = pageIdxes
+		this.#lastBlends = new Float32Array(pageCount * 4).fill(-1)
 		for (let p = 0; p < pageCount; p++) {
 			const front = images[p * 2]
 			const back = images[p * 2 + 1]
 			this.#states[p] = [
-				this.#newSideState(front?.id ?? '', front?.width ?? 0),
-				this.#newSideState(back?.id ?? '', back?.width ?? 0),
+				this.#newSideState(front?.tilesId || front?.id || '', front?.width ?? 0, front?.iiifBase),
+				this.#newSideState(back?.tilesId || back?.id || '', back?.width ?? 0, back?.iiifBase),
 			]
 		}
 	}
@@ -72,24 +81,45 @@ export class IIIFTextureManager {
 	 */
 	_rebind(renderer: PaperRenderer): void {
 		this.#renderer = renderer
+		this.#lastBlends.fill(-1)
 		for (const page of this.#states) {
 			for (const s of page) {
-				if (s._downloadState === 'downloading' && s._controller) {
-					s._controller.abort()
-				}
-				s._downloadState = 'idle'
-				s._currentLevel = 0
-				s._targetLevel = 0
-				s._controller = null
-				s._visibleSince = 0
-				s._fadeProgress = 0
-				s._fadeType = 'in'
-				s._activeSlot = 0
+				this.#resetSideState(s)
 			}
 		}
 	}
 
-	#newSideState(imageId: string, originalWidth: number): PageSideState {
+	/** Aborts all in-flight downloads and releases references on viewer teardown. @internal */
+	_destroy(): void {
+		for (const page of this.#states) {
+			for (const s of page) {
+				if (s._controller) {
+					s._controller.abort()
+					s._controller = null
+				}
+			}
+		}
+		this.#states.length = 0
+		this.#pageCount = 0
+		this._onRequestFrame = null
+	}
+
+	#resetSideState(s: PageSideState): void {
+		if (s._downloadState === 'downloading' && s._controller) {
+			s._controller.abort()
+		}
+		s._downloadState = 'idle'
+		s._currentLevel = 0
+		s._targetLevel = 0
+		s._controller = null
+		s._visibleSince = 0
+		s._fadeProgress = 0
+		s._fadeType = 'in'
+		s._activeSlot = 0
+		s._retries = 0
+	}
+
+	#newSideState(imageId: string, originalWidth: number, iiifBase?: string): PageSideState {
 		return {
 			_downloadState: 'idle',
 			_currentLevel: 0,
@@ -101,7 +131,9 @@ export class IIIFTextureManager {
 			_fadeType: 'in',
 			_activeSlot: 0,
 			_imageId: imageId,
+			_baseUrl: (iiifBase ?? this.#baseUrl).replace(/\/$/, ''),
 			_originalWidth: originalWidth,
+			_retries: 0,
 		}
 	}
 
@@ -148,7 +180,7 @@ export class IIIFTextureManager {
 		const imgIdx = p * 2 + side
 		for (let offset = -IIIF_PRELOAD_DISTANCE; offset <= IIIF_PRELOAD_DISTANCE; offset++) {
 			const cp = spreadCenter + offset
-			if (cp < 0 || cp >= this.#pageCount) {
+			if (cp < 0 || cp >= this.#pageIdxes.length) {
 				continue
 			}
 			if (this.#pageIdxes[cp].includes(imgIdx)) {
@@ -277,7 +309,7 @@ export class IIIFTextureManager {
 	async #fetchTexture(pageIdx: number, side: 0 | 1, slot: 0 | 1, state: PageSideState): Promise<void> {
 		const controller = new AbortController()
 		state._controller = controller
-		const url = `${this.#baseUrl}/${state._imageId}/full/!${state._targetLevel},/0/default.webp`
+		const url = `${state._baseUrl}/${state._imageId}/full/!${state._targetLevel},/0/default.webp`
 
 		try {
 			const response = await fetch(url, { signal: controller.signal })
@@ -306,12 +338,14 @@ export class IIIFTextureManager {
 			state._fadeProgress = 0
 			state._fadeType = state._activeSlot === slot ? 'in' : 'cross'
 			state._controller = null
+			state._retries = 0
 			this._onRequestFrame?.()
 		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === 'AbortError') {
-				// Intentionally cancelled — expected
+			const aborted = err instanceof DOMException && err.name === 'AbortError'
+			if (!aborted) {
+				state._retries++
 			}
-			state._downloadState = 'idle'
+			state._downloadState = !aborted && state._retries >= IIIF_MAX_RETRIES ? 'failed' : 'idle'
 			state._visibleSince = 0
 			state._controller = null
 		}
@@ -353,31 +387,36 @@ export class IIIFTextureManager {
 					continue
 				}
 
-				if (s._downloadState === 'downloading' && s._controller) {
-					s._controller.abort()
-					s._controller = null
-				}
-
 				this.#renderer._evictPageHiRes(p, side, 0)
 				this.#renderer._evictPageHiRes(p, side, 1)
-				s._currentLevel = 0
-				s._targetLevel = 0
-				s._downloadState = 'idle'
-				s._visibleSince = 0
-				s._fadeProgress = 0
-				s._fadeType = 'in'
-				s._activeSlot = 0
+				this.#resetSideState(s)
 			}
 		}
 	}
 
 	#syncToRenderer(): void {
+		const last = this.#lastBlends
+		let dirty = false
 		for (let p = 0; p < this.#pageCount; p++) {
 			const fbA = this.#computeSlotBlend(this.#states[p][0], 0)
 			const fbB = this.#computeSlotBlend(this.#states[p][0], 1)
 			const bbA = this.#computeSlotBlend(this.#states[p][1], 0)
 			const bbB = this.#computeSlotBlend(this.#states[p][1], 1)
-			this.#renderer._setPageBlend(p, fbA, fbB, bbA, bbB)
+			const o = p * 4
+			if (last[o] !== fbA || last[o + 1] !== fbB || last[o + 2] !== bbA || last[o + 3] !== bbB) {
+				last[o] = fbA
+				last[o + 1] = fbB
+				last[o + 2] = bbA
+				last[o + 3] = bbB
+				dirty = true
+			}
+		}
+		if (!dirty) {
+			return
+		}
+		for (let p = 0; p < this.#pageCount; p++) {
+			const o = p * 4
+			this.#renderer._setPageBlend(p, last[o], last[o + 1], last[o + 2], last[o + 3])
 		}
 	}
 

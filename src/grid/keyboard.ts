@@ -1,5 +1,7 @@
 import { Grid } from './grid'
 import type { MicrioImage } from '$core/image'
+import { get } from '$core/store'
+import { isEditableTarget } from '$utils/dom'
 import { pointInArea } from '$utils/math'
 
 const ARROW_DIR = {
@@ -88,11 +90,7 @@ function createGridKeyHandler(grid: Grid): (e: KeyboardEvent) => void {
 		// a text field are not grid navigation. Only the target is checked here - the grid's own
 		// hidden state is deliberately left to the caller, which keeps keyboard navigation
 		// working while the tiles are faded out.
-		const { target } = e
-		if (
-			target instanceof HTMLElement &&
-			(target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-		) {
+		if (isEditableTarget(e.target)) {
 			return
 		}
 
@@ -105,7 +103,7 @@ function createGridKeyHandler(grid: Grid): (e: KeyboardEvent) => void {
 				grid.back().catch(() => {})
 				e.preventDefault()
 				e.stopPropagation()
-			} else if (!grid.image.camera.isZoomedOut()) {
+			} else if (!grid.image.camera.isZoomedOut() || grid._hasHistory) {
 				grid.reset().catch(() => {})
 				e.preventDefault()
 				e.stopPropagation()
@@ -155,8 +153,20 @@ export function hookGridKeys(grid: Grid): () => void {
 	const keyHandler = createGridKeyHandler(grid)
 	document.addEventListener('keydown', keyHandler)
 
+	const isGridCanvasHit = (target: EventTarget | null): boolean =>
+		(target === grid.micrio || target === grid.micrio.canvas.element) &&
+		grid.$focussed === undefined &&
+		!get(grid.micrio.editMode) &&
+		get(grid.micrio.state.popover) === undefined &&
+		get(grid.micrio.state.tour) === undefined &&
+		get(grid.micrio.state.marker) === undefined
+
 	let clickDown: { x: number; y: number } | undefined
 	const onPointerDown = (e: PointerEvent) => {
+		if (!isGridCanvasHit(e.target)) {
+			clickDown = undefined
+			return
+		}
 		clickDown = { x: e.clientX, y: e.clientY }
 	}
 	const onPointerUp = (e: PointerEvent) => {
@@ -165,7 +175,7 @@ export function hookGridKeys(grid: Grid): () => void {
 		}
 		const dist = Math.hypot(e.clientX - clickDown.x, e.clientY - clickDown.y)
 		clickDown = undefined
-		if (dist > 10) {
+		if (dist > 10 || !isGridCanvasHit(e.target)) {
 			return
 		}
 		const [vx, vy] = grid.image.camera.getCoo(e.clientX, e.clientY, true)

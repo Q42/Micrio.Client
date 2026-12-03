@@ -37,6 +37,25 @@ export function getHlsConstructor(): HlsPlayerConstructor {
 	return ctor
 }
 
+/** Loads HLS.js (if needed), attaches it to `video` when `isAlive()` still holds, and calls `onAttach`. @internal */
+export function attachHls(
+	video: HTMLMediaElement,
+	src: string,
+	isAlive: () => boolean,
+	onAttach: (hls: HlsPlayer) => void,
+): Promise<boolean> {
+	return loadExternalAPI('Hls', HLS_SCRIPT_URL).then(() => {
+		if (!isAlive()) {
+			return false
+		}
+		const hls: HlsPlayer = new (getHlsConstructor())(HLS_PLAYER_CONFIG)
+		hls.loadSource(src)
+		hls.attachMedia(video)
+		onAttach(hls)
+		return true
+	})
+}
+
 /**
  * Adapter for HLS.js streaming video.
  * Attaches HLS.js to a video element and delegates standard operations to HTML5PlayerAdapter.
@@ -57,18 +76,17 @@ export class HLSPlayerAdapter extends HTML5PlayerAdapter {
 	 * Loads HLS.js and attaches to the video element.
 	 */
 	async initialize(): Promise<void> {
-		await loadExternalAPI('Hls', HLS_SCRIPT_URL)
-
-		if (this.#destroyed) {
+		const attached = await attachHls(
+			this.element,
+			this.#hlsSrc,
+			() => !this.#destroyed,
+			(hls) => {
+				this.#hls = hls
+			},
+		)
+		if (!attached) {
 			throw new Error('Adapter destroyed during initialization')
 		}
-
-		const Hls = getHlsConstructor()
-		const hls: HlsPlayer = new Hls(HLS_PLAYER_CONFIG)
-		this.#hls = hls
-		hls.loadSource(this.#hlsSrc)
-		hls.attachMedia(this.element)
-
 		this.callbacks.onReady?.()
 	}
 

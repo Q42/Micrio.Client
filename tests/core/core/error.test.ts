@@ -34,29 +34,9 @@ describe('MicrioError.fromResponse', () => {
 	})
 })
 
-describe('MicrioError.fromError', () => {
-	it('categorizes by message content', () => {
-		expect(MicrioError.fromError(new Error('Failed to fetch network')).code).toBe(ErrorCodes.NETWORK_OFFLINE)
-		expect(MicrioError.fromError(new Error('request timeout')).code).toBe(ErrorCodes.NETWORK_TIMEOUT)
-		expect(MicrioError.fromError(new Error('Cross-origin blocked')).code).toBe(ErrorCodes.NETWORK_CORS)
-		expect(MicrioError.fromError(new Error('WebGL context lost')).code).toBe(ErrorCodes.WEBGL_UNSUPPORTED)
-		expect(MicrioError.fromError(new Error('out of memory')).code).toBe(ErrorCodes.WEBGL_OUT_OF_MEMORY)
-		expect(MicrioError.fromError(new Error('wasm load failed')).code).toBe(ErrorCodes.WASM_LOAD_FAILED)
-		expect(MicrioError.fromError(new Error('something else')).code).toBe(ErrorCodes.UNKNOWN)
-	})
-
-	it('is case-insensitive and keeps the cause plus context', () => {
-		const cause = new Error('WebGL is unsupported')
-		const e = MicrioError.fromError(cause, 'engine.init')
-		expect(e.code).toBe(ErrorCodes.WEBGL_UNSUPPORTED)
-		expect(e.cause).toBe(cause)
-		expect(e.message).toBe('engine.init: WebGL is unsupported')
-	})
-})
-
 describe('getErrorMessage', () => {
 	it('prefers the display message for MicrioError', () => {
-		const e = new MicrioError('raw', { code: ErrorCodes.DATA_NOT_FOUND })
+		const e = new MicrioError('raw', { code: ErrorCodes.NETWORK_NOT_FOUND })
 		expect(getErrorMessage(e)).toBe(e.displayMessage)
 		expect(getErrorMessage(e)).not.toBe('raw')
 	})

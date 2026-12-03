@@ -57,7 +57,7 @@ describe('DataLoader bundles', () => {
 		expect(entry?.settings).toEqual({ noLogo: true })
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 		expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(
-			/^https:\/\/viewer\.micr\.io\/rqFkjZz\/bundle\.json\?v=\d+\.\d+\.\d+$/,
+			/^https:\/\/viewer\.micr\.io\/rqFkjZz\/bundle\.json\?v=\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/,
 		)
 	})
 

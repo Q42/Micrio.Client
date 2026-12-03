@@ -9,12 +9,11 @@ export interface VideoTourState extends MachineState {
 	segment: number
 	startedAt: number
 	pausedAt: number
-	runId: number
 }
 
 /** @internal */
 export interface VideoTourContext {
-	readonly duration: number
+	duration: number
 }
 
 /** @internal */
@@ -23,7 +22,6 @@ export type VideoTourEvent =
 	| { type: 'pause'; now: number }
 	| { type: 'seek'; ms: number; now: number; resume: boolean }
 	| { type: 'segment'; index: number }
-	| { type: 'finish' }
 	| { type: 'rewind' }
 	| { type: 'destroy' }
 
@@ -33,7 +31,6 @@ export const videoTourInitial: VideoTourState = {
 	segment: -1,
 	startedAt: 0,
 	pausedAt: 0,
-	runId: 0,
 }
 
 /** @internal */
@@ -50,7 +47,7 @@ export function reduceVideoTour(
 			if (state.phase === 'paused' && state.pausedAt > 0) {
 				return { ...state, phase: 'playing', startedAt: event.now - state.pausedAt, pausedAt: 0 }
 			}
-			return { ...state, phase: 'playing', segment: -1, startedAt: event.now, pausedAt: 0, runId: state.runId + 1 }
+			return { ...state, phase: 'playing', segment: -1, startedAt: event.now, pausedAt: 0 }
 		}
 		case 'pause': {
 			if (state.phase !== 'playing' || state.startedAt === 0) {
@@ -58,31 +55,28 @@ export function reduceVideoTour(
 			}
 			const elapsed = event.now - state.startedAt
 			if (elapsed >= context.duration * 1000) {
-				return { ...state, phase: 'idle', segment: -1, startedAt: 0, pausedAt: 0, runId: state.runId + 1 }
+				return { ...state, phase: 'idle', segment: -1, startedAt: 0, pausedAt: 0 }
 			}
 			return { ...state, phase: 'paused', startedAt: 0, pausedAt: elapsed }
 		}
 		case 'seek': {
 			const ms = Math.max(0, Math.min(context.duration * 1000, event.ms))
 			if (ms >= context.duration * 1000) {
-				return { ...state, phase: 'ended', startedAt: 0, pausedAt: 0, runId: state.runId + 1 }
+				return { ...state, phase: 'ended', startedAt: 0, pausedAt: 0 }
 			}
 			if (event.resume) {
-				return { ...state, phase: 'playing', startedAt: event.now - ms, pausedAt: 0, runId: state.runId + 1 }
+				return { ...state, phase: 'playing', startedAt: event.now - ms, pausedAt: 0 }
 			}
-			return { ...state, phase: 'paused', startedAt: 0, pausedAt: ms, runId: state.runId + 1 }
+			return { ...state, phase: 'paused', startedAt: 0, pausedAt: ms }
 		}
 		case 'segment': {
 			return event.index === state.segment ? null : { ...state, segment: event.index }
-		}
-		case 'finish': {
-			return state.phase === 'ended' ? null : { ...state, phase: 'ended', startedAt: 0, pausedAt: 0 }
 		}
 		case 'rewind':
 		case 'destroy': {
 			return state.phase === 'idle' && state.segment === -1 && state.startedAt === 0 && state.pausedAt === 0
 				? null
-				: { ...state, phase: 'idle', segment: -1, startedAt: 0, pausedAt: 0, runId: state.runId + 1 }
+				: { ...state, phase: 'idle', segment: -1, startedAt: 0, pausedAt: 0 }
 		}
 		default: {
 			return assertNever(event)

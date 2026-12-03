@@ -256,7 +256,8 @@ export default class Camera2D extends EngineCamera {
 		}
 
 		if ((!c._ani._correcting && !this.#pinching) || c._coverLimit) {
-			this._scale = Math.max(this._minScale * this._minSize, this._scale)
+			const minBound = c._coverLimit ? this._minScale : this._minScale * this._minSize
+			this._scale = Math.max(minBound, this._scale)
 		}
 
 		if (!this.#inited && c._coverStart) {
@@ -491,24 +492,6 @@ export default class Camera2D extends EngineCamera {
 	/** @internal */
 	protected _setCooDim(scale: number): { w: number; h: number } {
 		return { w: (1 / scale) * this.cpw, h: (1 / scale) * this.cph }
-	}
-
-	/** @internal */
-	protected _beforeSetCooAnimate(x: number, y: number, w: number, h: number, dur: number): void {
-		if (dur === 0) {
-			if (x + w / 2 > 1) {
-				x = 1 - w / 2
-			}
-			if (x - w / 2 < 0) {
-				x = w / 2
-			}
-			if (y + h / 2 > 1) {
-				y = 1 - h / 2
-			}
-			if (y - h / 2 < 0) {
-				y = h / 2
-			}
-		}
 	}
 
 	// ─── 360 camera compat stubs (for union with Camera360) ─────────

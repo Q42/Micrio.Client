@@ -248,6 +248,7 @@ export default class Camera360 extends EngineCamera {
 			this.#limitYaw()
 		}
 		this._pMatrix._perspective(this._perspective, c.el._aspect, 0.0001, 20)
+		this.#inverseDirty = true
 		this.#readScale()
 		this._update(true)
 		this._calculate3DFrustum()
@@ -273,7 +274,17 @@ export default class Camera360 extends EngineCamera {
 			this._setPerspective(persp, false)
 		} else {
 			this._update()
+			this._calculate3DFrustum()
+			this.#syncLogicalView()
 		}
+	}
+
+	/** Updates the Y-axis sphere rotation in radians for live 360° north/compass alignment. */
+	setRotationY(rad: number): void {
+		this.canvas._rotationY = rad
+		this._baseYaw = -rad
+		this._offX = this._baseYaw / (Math.PI * 2)
+		this._update()
 		this._calculate3DFrustum()
 		this.#syncLogicalView()
 	}
@@ -296,8 +307,6 @@ export default class Camera360 extends EngineCamera {
 		this._yaw = (adjustedCenterX - 0.5) * Math.PI * 2
 		this._pitch = (centerY - 0.5) * Math.PI * this.#scaleY
 		this._setPerspective(Math.min(this._maxPerspective, height * Math.PI * this.#scaleY), noLimit)
-		this._calculate3DFrustum()
-		this.#syncLogicalView()
 		return true
 	}
 

@@ -12,6 +12,7 @@ import {
 	type MarkerPopupState,
 } from './marker-popup-state'
 import { afterFrame, createElement } from '$utils/dom'
+import { DataLoader } from '$utils/dataLoader'
 import '$ui/button'
 import '$ui/button-group'
 import './marker-content'
@@ -27,9 +28,6 @@ import './marker-popup.css'
 
 /** Custom element rendering a marker's popup overlay with close, minimize, and tour navigation controls. */
 class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-marker-popup'
-
 	#props: Partial<MarkerPopupProps> = {}
 	#machine: Machine<MarkerPopupState, MarkerPopupEvent> = createMachine({
 		initial: markerPopupInitial,
@@ -74,7 +72,7 @@ class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
 
 		this._addCleanup(
 			micrio.state.popup.subscribe((m) => {
-				this.#machine.send({ type: 'popup', open: Boolean(m) && m === marker })
+				this.#machine.send({ type: 'popup', open: m !== undefined && m.id === this.#props.marker?.id })
 				this.classList.toggle('destroying', this.#destroying)
 			}),
 		)
@@ -102,12 +100,27 @@ class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
 			}
 		})
 
+		// Re-resolve the active marker by id when the owning image's data changes live
+		const image = this.#getImage()
+		if (image) {
+			this._watchLater(image.data, (d) => {
+				if (this.#destroying || !this.#props.marker) {
+					return
+				}
+				const updated = d?.markers?.find((m) => m.id === this.#props.marker?.id)
+				if (updated && updated !== this.#props.marker) {
+					this.#props.marker = updated
+					this.#render()
+				}
+			})
+		}
+
 		this.#render()
 	}
 
 	/** @internal */
 	_setProps(props: Partial<MarkerPopupProps>) {
-		const markerChanged = props.marker !== undefined && props.marker.id !== this.#props.marker?.id
+		const markerChanged = props.marker !== undefined && props.marker !== this.#props.marker
 		// `image` has to be merged too, not just `marker`: this override replaces the base
 		// implementation, so anything it does not assign is dropped.
 		Object.assign(this.#props, props)
@@ -131,9 +144,16 @@ class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
 		const $tour = get(micrio.state.tour)
 		const markerTour = $tour && 'steps' in $tour ? $tour : undefined
 		const source = markerTour
-			? micrio._canvases.find((c) => c.$data?.markerTours?.find((t) => t.id === markerTour.id))
+			? (micrio._canvases.find((c) => c.$data?.markerTours?.find((t) => t.id === markerTour.id)) ??
+				micrio.gallery?._images.find((i) => i.$data?.markerTours?.find((t) => t.id === markerTour.id)))
 			: undefined
-		const tsSettings = source?.$settings._markers
+		const cachedSourceSettings =
+			markerTour && !source
+				? markerTour.stepInfo
+						?.map((si) => DataLoader._getBundleImageSync(si.micrioId))
+						.find((b) => b?.data?.markerTours?.some((t) => t.id === markerTour.id))?.settings?._markers
+				: undefined
+		const tsSettings = source?.$settings._markers ?? cachedSourceSettings
 		const settings = image.$settings._markers ?? {}
 		return tsSettings?.[key] ?? settings[key]
 	}
@@ -352,4 +372,4 @@ class MicrioMarkerPopup extends MicrioElement<MarkerPopupProps> {
 	}
 }
 
-customElements.define(MicrioMarkerPopup.tag, MicrioMarkerPopup)
+customElements.define('micrio-marker-popup', MicrioMarkerPopup)

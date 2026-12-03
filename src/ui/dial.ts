@@ -11,9 +11,6 @@ import './dial.css'
 
 /** Web component for a 360-degree rotation dial control. */
 class MicrioDial extends MicrioElement<DialProps> {
-	/** The custom element tag name. @internal */
-	static tag = 'micrio-dial'
-
 	#props: DialProps = { currentRotation: 0, frames: 1 }
 	/** The degree readout, present only while `degrees` is set. */
 	#readout: HTMLElement | undefined
@@ -123,4 +120,4 @@ class MicrioDial extends MicrioElement<DialProps> {
 	}
 }
 
-customElements.define(MicrioDial.tag, MicrioDial)
+customElements.define('micrio-dial', MicrioDial)

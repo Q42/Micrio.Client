@@ -7,6 +7,7 @@ import { MicrioError } from '$core/error'
 import { DataLoader } from '$utils/dataLoader'
 import { archive } from '$utils/archive'
 import { createElement } from '$utils/dom'
+import { isRecord } from '$utils/object'
 import { BASEPATH, BASEPATH_V5 } from '$core/globals'
 import { Grid } from '$grid/grid'
 import { computePageLayout } from '$book/core/layout'
@@ -66,28 +67,14 @@ function spreadFollowerArea(
 	return [1, (1 - rH) / 2, rW, rH]
 }
 
-/** Compare two optional archive metadata strings, inverting for descending sorts. */
-function compareStrings(a: string | undefined, b: string | undefined, invert: boolean): number {
+/** Compare two optional archive metadata values (strings or numbers), inverting for descending sorts. */
+function compareOptional<T extends string | number>(a: T | undefined, b: T | undefined, invert: boolean): number {
+	// Not `!a`: `0` and `''` are legitimate values.
 	if (a === undefined || b === undefined || a === b) {
 		return 0
 	}
 	const less = a < b ? -1 : 1
 	return invert ? -less : less
-}
-
-/** Compare two optional archive metadata numbers, inverting for descending sorts. */
-function compareNumbers(a: number | undefined, b: number | undefined, invert: boolean): number {
-	// Not `!a`: `0` is a legitimate value (and falsy), and made it sort equal to everything.
-	if (a === undefined || b === undefined || a === b) {
-		return 0
-	}
-	const less = a < b ? -1 : 1
-	return invert ? -less : less
-}
-
-/** True for non-null objects; the starting point for narrowing external JSON. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null
 }
 
 /** True for arrays, but keeps the element type `unknown` (`Array.isArray` narrows to `any[]`). */
@@ -144,6 +131,88 @@ function toIIIFCanvasBody(value: unknown): IIIFCanvasBody | undefined {
 	}
 }
 
+/**
+ * Collects and enriches marker tours authored on any item in a gallery/bundle
+ * (merging optional hoisted bundle tours and deduplicating by tour ID).
+ */
+function collectGalleryMarkerTours(
+	items: readonly { id: string; data?: Models.ImageData.ImageData }[],
+	extraTours?: readonly Models.ImageData.MarkerTour[],
+): Models.ImageData.MarkerTour[] {
+	const dataById = new Map<string, Models.ImageData.ImageData>()
+	for (const item of items) {
+		if (item.id && item.data) {
+			dataById.set(item.id, item.data)
+		}
+	}
+	const seen = new Set<string>()
+	const collected: Models.ImageData.MarkerTour[] = []
+	const pushTour = (tour: Models.ImageData.MarkerTour): void => {
+		if (tour.id) {
+			if (seen.has(tour.id)) {
+				return
+			}
+			seen.add(tour.id)
+		}
+		collected.push(tour)
+	}
+	for (const extra of extraTours ?? []) {
+		if (extra.steps?.length) {
+			pushTour(extra)
+		}
+	}
+	for (const item of items) {
+		const ownerId = item.id
+		for (const rawTour of item.data?.markerTours ?? []) {
+			if (!rawTour.steps?.length) {
+				continue
+			}
+			if (rawTour.stepInfo?.length) {
+				pushTour(rawTour)
+				continue
+			}
+			let chapter = -1
+			const stepInfo: Models.ImageData.MarkerTourStepInfo[] = []
+			const normalizedSteps: string[] = []
+			for (const s of rawTour.steps) {
+				const [markerId, rawImgId] = s.split(',')
+				const micrioId = rawImgId || ownerId
+				const marker =
+					dataById.get(micrioId)?.markers?.find((m) => m.id === markerId) ??
+					DataLoader._getBundleImageSync(micrioId)?.data?.markers?.find((m) => m.id === markerId)
+				if (!marker) {
+					continue
+				}
+				const anyLang = marker.i18n ? Object.values(marker.i18n)[0] : undefined
+				if (anyLang?.title) {
+					chapter = stepInfo.length
+				}
+				const vtLang = marker.videoTour?.i18n ? Object.values(marker.videoTour.i18n)[0] : undefined
+				const duration = vtLang?.duration ?? anyLang?.audio?.duration ?? 0
+				normalizedSteps.push(`${markerId},${micrioId}`)
+				stepInfo.push({
+					markerId,
+					micrioId,
+					duration,
+					startView: marker.view,
+					gridView: Boolean(marker.data?._meta?.gridView || marker.data?._meta?.gridAction),
+					chapter,
+				})
+			}
+			if (stepInfo.length > 0) {
+				pushTour({
+					...rawTour,
+					steps: normalizedSteps,
+					stepInfo,
+					duration: stepInfo.reduce((sum, si) => sum + (si.duration || 0), 0),
+					initialStep: 0,
+				})
+			}
+		}
+	}
+	return collected
+}
+
 /** Manages a collection of gallery images with navigation (swipe, switch, grid, album). */
 export class Gallery {
 	/** @internal */
@@ -152,7 +221,10 @@ export class Gallery {
 	readonly _images: MicrioImage[]
 
 	#parent: MicrioImage | null = null
+	#zoomOutHandler: (() => Promise<void>) | undefined
+	#book3d: Models.Book3D.Controller | undefined
 
+	/** @internal */
 	readonly _items: Models.ImageInfo.ImageInfo[]
 
 	/** Max width for the virtual container canvas (switch/omni galleries). */
@@ -160,8 +232,43 @@ export class Gallery {
 	/** Max height for the virtual container canvas (switch/omni galleries). */
 	#containerHeight = 0
 
+	/** Read-only list of all {@link MicrioImage} instances in this gallery. */
+	get images(): readonly MicrioImage[] {
+		return this._images
+	}
+
+	/** The synthetic parent {@link MicrioImage} hosting this gallery/grid canvas, if attached. */
+	get hostImage(): MicrioImage | undefined {
+		return this.#parent ?? undefined
+	}
+
+	/** The {@link Grid} controller for this gallery, when `type === 'grid'` and attached. */
+	get grid(): Grid | undefined {
+		return this.#parent?.grid
+	}
+
+	/** The 3D book cinematic controller for this gallery, when `type === 'book3d'` and mounted. */
+	get book3d(): Models.Book3D.Controller | undefined {
+		return this.#book3d
+	}
+
+	/** @internal Registers or clears the mounted 3D book controller facade. */
+	_setBook3d(controller?: Models.Book3D.Controller): void {
+		this.#book3d = controller
+	}
+
+	/** Finds a {@link MicrioImage} in this gallery by its Micrio ID. */
+	getImage(id: string): MicrioImage | undefined {
+		return this._images.find((img) => img.id === id)
+	}
+
 	/* @internal */
-	constructor(items: Models.ImageInfo.ImageInfo[], engine: Engine, config: Models.GalleryConfig) {
+	constructor(
+		items: Models.ImageInfo.ImageInfo[],
+		engine: Engine,
+		config: Models.GalleryConfig,
+		bundles?: Models.ImageBundle.BundleImage[],
+	) {
 		this._items = items
 
 		// Book3D albums are always laid out as a book: a single cover page
@@ -192,7 +299,11 @@ export class Gallery {
 		}
 
 		this._images = items.map((info, i) => {
+			const bundle = bundles?.[i] ?? DataLoader._getBundleImageSync(info.id)
 			const imageSettings = { ...config.settings }
+			if (bundle?.settings) {
+				Object.assign(imageSettings, bundle.settings)
+			}
 
 			// Propagate archive layer offset so child images adjust their level count
 			// and generate thumbSrc URLs that match what the archive stores.
@@ -206,7 +317,7 @@ export class Gallery {
 			}
 
 			const opts: Partial<MicrioImage['opts']> = {}
-			const data = DataLoader._getBundleImageSync(info.id)?.data
+			const data = bundle?.data
 
 			if (isSwitch) {
 				opts.isEmbed = true
@@ -269,6 +380,23 @@ export class Gallery {
 	}
 
 	// --- Factory Methods ---
+
+	/**
+	 * Creates a gallery directly from in-memory {@link Models.ImageBundle.BundleImage} items
+	 * without requiring a published `bundle.json`.
+	 * @internal
+	 */
+	static _fromBundles(
+		items: Models.ImageBundle.BundleImage[],
+		engine: Engine,
+		config: Models.GalleryConfig,
+	): Gallery | null {
+		if (items.length === 0) {
+			return null
+		}
+		const infos = items.map((item) => ({ ...item.info, id: item.id || item.info.id }))
+		return new Gallery(infos, engine, config, items)
+	}
 
 	/**
 	 * Create a gallery from a IIIF Presentation API 3 manifest. Returns null for single-image
@@ -428,9 +556,18 @@ export class Gallery {
 				config.startId = aInfo.startId ?? opts?.startId
 			}
 		}
-		const { sort } = config
-		if (sort && index?.images) {
-			index.images.sort(Gallery.#sortArchiveImages(sort))
+		const { sort, pageOrder } = config
+		if (index?.images) {
+			if (sort) {
+				index.images.sort(Gallery.#sortArchiveImages(sort))
+			}
+			if (pageOrder?.length) {
+				const rank = new Map<string, number>()
+				for (let idx = 0; idx < pageOrder.length; idx++) {
+					rank.set(pageOrder[idx], idx)
+				}
+				index.images.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
+			}
 		}
 		const rawImages = index?.images ?? []
 
@@ -460,16 +597,16 @@ export class Gallery {
 				return () => Math.random() - 0.5
 			}
 			case 'name': {
-				return (a, b) => compareStrings(a.title, b.title, false)
+				return (a, b) => compareOptional(a.title, b.title, false)
 			}
 			case '-name': {
-				return (a, b) => compareStrings(a.title, b.title, true)
+				return (a, b) => compareOptional(a.title, b.title, true)
 			}
 			case '-created': {
-				return (a, b) => compareNumbers(a.created, b.created, true)
+				return (a, b) => compareOptional(a.created, b.created, true)
 			}
 			default: {
-				return (a, b) => compareNumbers(a.created, b.created, false)
+				return (a, b) => compareOptional(a.created, b.created, false)
 			}
 		}
 	}
@@ -480,8 +617,7 @@ export class Gallery {
 	 *  For spread albums, cover pages are single-image pages and remaining images
 	 *  are paired into spreads. For regular albums each image is its own page.
 	 *  A book3d album uses the book's own layout, so the album and the viewer
-	 *  agree on the page count (otherwise the gallery's extra page can never be
-	 *  displayed: `BookViewer.goto` clamps it away). */
+	 *  agree on the spread count (front cover, interior spreads, and back cover). */
 	_getPageLayout(): { pages: number[][]; numPages: number } {
 		let pages: number[][]
 
@@ -534,6 +670,67 @@ export class Gallery {
 			Object.assign(gallerySettings, this._config.settings)
 		}
 
+		// Surface album-level storytelling (tours, custom menu pages, welcome screen) on the
+		// synthetic gallery host (`id === ''`) so `<micrio-toolbar>`, `<micrio-main>`, and
+		// `<micrio-popover>` work seamlessly in Grid/Album views.
+		// `micrio.bundleTours` is already populated by `MicrioImage` construction when a
+		// published bundle carries hoisted `tours`; merge any per-item `markerTours` alongside it.
+		const extraTours =
+			micrio.bundleTours ?? (this._config.startId ? DataLoader._getBundleTours(this._config.startId) : undefined)
+		const collectedTours = collectGalleryMarkerTours(
+			this._images.map((img) => ({ id: img.id, data: img.$data })),
+			extraTours,
+		)
+		if (collectedTours.length > 0) {
+			micrio.bundleTours = collectedTours
+		}
+
+		const leadImage = this._images[0]
+		const pages = leadImage?.$data?.pages?.length
+			? leadImage.$data.pages
+			: this._images.find((img) => img.$data?.pages?.length)?.$data?.pages
+		const seenVideoTours = new Set<string>()
+		const videoTours: Models.ImageData.VideoTour[] = []
+		const revision: Record<string, number> = {}
+		for (const img of this._images) {
+			const d = img.$data
+			if (!d) {
+				continue
+			}
+			for (const vt of d.tours ?? []) {
+				if (vt.id && seenVideoTours.has(vt.id)) {
+					continue
+				}
+				if (vt.id) {
+					seenVideoTours.add(vt.id)
+				}
+				videoTours.push(vt)
+			}
+			if (d.revision) {
+				for (const [lang, ts] of Object.entries(d.revision)) {
+					if (typeof ts === 'number' && (revision[lang] === undefined || ts > revision[lang])) {
+						revision[lang] = ts
+					}
+				}
+			}
+		}
+		const hostData: Models.ImageData.ImageData | undefined =
+			pages?.length || videoTours.length > 0 || collectedTours.length > 0 || Object.keys(revision).length > 0
+				? {
+						...(Object.keys(revision).length > 0 ? { revision } : {}),
+						...(pages?.length ? { pages } : {}),
+						...(videoTours.length > 0 ? { tours: videoTours } : {}),
+					}
+				: undefined
+
+		if (!gallerySettings.start) {
+			const inheritedStart =
+				leadImage?.$settings?.start ?? this._images.find((img) => img.$settings?.start)?.$settings?.start
+			if (inheritedStart) {
+				gallerySettings.start = inheritedStart
+			}
+		}
+
 		const path = DataLoader._getOrganisation()?.baseUrl ?? BASEPATH_V5
 
 		await micrio.open(
@@ -547,6 +744,7 @@ export class Gallery {
 					height: isSwitch ? this.#containerHeight : micrio.offsetHeight * micrio.canvas.getRatio(),
 				},
 				settings: gallerySettings,
+				...(hostData ? { data: hostData } : {}),
 			},
 			{
 				gallery: this,
@@ -555,6 +753,61 @@ export class Gallery {
 	}
 
 	// --- Navigation ---
+	/** @internal Registers the active gallery UI's zoom-out handler for tour transitions. */
+	_setZoomOutHandler(handler?: () => Promise<void>): void {
+		this.#zoomOutHandler = handler
+	}
+
+	/** @internal Maps an image ID to its spread-aware logical page index, or `-1` if absent. */
+	_getPageIndex(imageId: string): number {
+		const imgIdx = this._images.findIndex((i) => i.id === imageId)
+		if (imgIdx < 0) {
+			return -1
+		}
+		return this._getPageLayout().pages.findIndex((p) => p.includes(imgIdx))
+	}
+
+	/** @internal True when navigating to `targetImageId` will cross to a different page/image. */
+	_willChangePage(targetImageId: string): boolean {
+		if (this._config.type === 'grid') {
+			const focused = this.grid?.$focussed
+			return Boolean(focused && focused.id !== targetImageId)
+		}
+		const targetPage = this._getPageIndex(targetImageId)
+		const curPage = this.#parent?.album?.currentIndex
+		return targetPage >= 0 && curPage !== undefined && targetPage !== curPage
+	}
+
+	/** @internal Smoothly zooms the currently active page/image back to its full view. */
+	async _zoomOutCurrentPage(): Promise<void> {
+		if (this.#zoomOutHandler) {
+			await this.#zoomOutHandler()
+			return
+		}
+		if (this._config.type === 'grid') {
+			const focused = this.grid?.$focussed
+			if (focused && !focused.camera.isZoomedOut()) {
+				await focused.camera.flyToFullView()
+			}
+		}
+	}
+
+	/** @internal Opens a marker owned by a child image (focusing its tile first in Grid view). */
+	_openMarker(markerId: string): boolean {
+		const owner = this._images.find((img) => img.$data?.markers?.some((m) => m.id === markerId))
+		if (!owner) {
+			return false
+		}
+		if (this.grid) {
+			void this.grid.gridFocus(owner).then(() => {
+				owner.state.marker.set(markerId)
+			})
+		} else {
+			owner.state.marker.set(markerId)
+		}
+		return true
+	}
+
 	gotoId = (id: string): Promise<MicrioImage | undefined> => this.goto(this._images.findIndex((i) => i.id === id))
 	goto = (index: number): Promise<MicrioImage | undefined> =>
 		this.#parent?.album?.goto(index) ?? Promise.resolve(this._images[index])

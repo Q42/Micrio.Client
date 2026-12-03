@@ -20,6 +20,7 @@ export const aliases = {
 	$grid: resolve('src/grid'),
 	$book: resolve('src/book'),
 	$utils: resolve('src/utils'),
+	$editor: resolve('src/editor'),
 }
 
 const stub = (file) => resolve(`build/stubs/${file}`)
@@ -65,6 +66,7 @@ const coreStubAliases = [
 	{ find: '$core/i18n/strings', replacement: stub('i18n-strings.ts') },
 	{ find: '$core/element-ui', replacement: stub('empty.ts') },
 	{ find: '$render/postprocess', replacement: stub('postprocess.ts') },
+	{ find: '$render/sog', replacement: stub('sog.ts') },
 	{ find: '$utils/archive', replacement: stub('archive.ts') },
 ]
 

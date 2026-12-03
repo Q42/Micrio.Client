@@ -9,7 +9,7 @@ import { idIsV5 } from '$utils/id'
 import { MicrioError, getErrorMessage } from '$core/error'
 import { DataLoader } from '$utils/dataLoader'
 import { VERSION } from './version'
-import { ATTRIBUTE_OPTIONS as AO, DEFAULT_SETTINGS } from './globals'
+import { ATTRIBUTE_OPTIONS as AO, DEFAULT_SETTINGS, _setMicrioEnv } from './globals'
 import { writable, get, tick } from '$core/store'
 import { Frame } from './frame'
 import { Engine } from '$render/engine'
@@ -191,6 +191,9 @@ export class HTMLMicrioElement extends MicrioElement {
 	/** Writable store indicating if barebone texture downloading is enabled (lower quality, less bandwidth). */
 	readonly barebone: Writable<boolean> = writable(false)
 
+	/** Writable store indicating if the viewer is in editor mode (intercepts marker, waypoint, and embed clicks). */
+	readonly editMode: Writable<boolean> = writable(false)
+
 	/** The WebGL rendering controller.
 	 * @internal
 	 */
@@ -201,8 +204,13 @@ export class HTMLMicrioElement extends MicrioElement {
 	 */
 	readonly _engine: Engine = new Engine(this)
 
-	/** The Gaussian splat renderer used for `data-prefer-sog`/`data-sog` images. @internal */
-	readonly _sogRenderer: SogRenderer = new SogRenderer(this)
+	/** The Gaussian splat renderer used for `data-prefer-sog`/`data-sog` images (created on first use). */
+	#sogRenderer?: SogRenderer
+
+	/** @internal */
+	get _sogRenderer(): SogRenderer {
+		return (this.#sogRenderer ??= new SogRenderer(this))
+	}
 
 	/** The root MicrioMain UI component instance.
 	 * @internal
@@ -236,6 +244,9 @@ export class HTMLMicrioElement extends MicrioElement {
 
 	/** Holds data for the current 360 space, if applicable (loaded via `data-space` attribute or API). */
 	spaceData: Models.Spaces.Space | undefined
+
+	/** Revision counter bumped by {@link setSpaceData} and {@link refreshWaypoints} to notify UI layers. @internal */
+	readonly _spaceRevision: Writable<number> = writable(0)
 
 	/** Holds bundle-level marker tours, available regardless of which image is shown. */
 	bundleTours: Models.ImageData.MarkerTour[] | undefined
@@ -541,7 +552,7 @@ export class HTMLMicrioElement extends MicrioElement {
 		closeAllSplits(this, true)
 		this.current.set(undefined)
 		this.events.enabled.set(false)
-		this._sogRenderer.dispose()
+		this.#sogRenderer?.dispose()
 		this._engine._sog = false
 		this._engine._sogHybrid = false
 		this._engine._sogSettled = true
@@ -701,6 +712,9 @@ export class HTMLMicrioElement extends MicrioElement {
 		if (aborted()) {
 			return
 		}
+		if (this.dataset.env) {
+			_setMicrioEnv(this.dataset.env)
+		}
 		const opts = this.#getOptions()
 		if (!opts.settings) {
 			opts.settings = {}
@@ -855,6 +869,9 @@ export class HTMLMicrioElement extends MicrioElement {
 
 		// ── Resolve input to a BundleImage ────────────────────────────────────
 
+		if (this.dataset.env) {
+			_setMicrioEnv(this.dataset.env)
+		}
 		const attrOpts = this.#getOptions()
 		let bundle: Models.ImageBundle.BundleImage
 
@@ -939,14 +956,14 @@ export class HTMLMicrioElement extends MicrioElement {
 		this._engine._sogHybrid = sogHybrid
 		this._engine._sogSettled = true
 		if (!sogHybrid) {
-			this._sogRenderer.dispose()
+			this.#sogRenderer?.dispose()
 		}
 
 		// ── Deduplicate ───────────────────────────────────────────────────────
 
 		// An *unplaced* current image falls through instead: its canvas was closed (or never
 		// placed), and returning early here would leave the viewer with nothing to draw.
-		if (this.$current && this.$current._placed && bundle.id === this.$current.id) {
+		if (this.$current && this.$current._placed && bundle.id !== '' && bundle.id === this.$current.id) {
 			return this.$current
 		}
 
@@ -964,13 +981,13 @@ export class HTMLMicrioElement extends MicrioElement {
 
 		let c: MicrioImage | undefined = this._canvases.find((canvas) => bundle.id !== '' && canvas.id === bundle.id)
 		let isInGrid = false
-		const grid = this._canvases[0]?.grid
+		const grid = this._canvases.find((canvas) => canvas.grid)?.grid
 		if (!c && grid) {
 			const gridImage = bundle.id ? grid._images.find((img) => img.id === bundle.id) : undefined
 			isInGrid = Boolean(gridImage)
-			c = bundle.id ? gridImage : this._canvases[0]
+			c = bundle.id ? gridImage : grid.image
 			if (isInGrid && !grid._insideGrid()) {
-				this.current.set(this._canvases[0])
+				this.current.set(grid.image)
 			}
 		}
 		if (!c) {
@@ -1101,6 +1118,83 @@ export class HTMLMicrioElement extends MicrioElement {
 	}
 
 	/**
+	 * Tears down any active gallery/grid and closes its canvases so the element
+	 * can cleanly transition back to standalone single-image viewing or a new gallery.
+	 */
+	closeGallery(): void {
+		for (const c of this._canvases) {
+			c.grid?.remove()
+			if (c._placed) {
+				this.close(c)
+			}
+		}
+		if (this.gallery) {
+			for (const img of this.gallery._images) {
+				if (img._placed) {
+					this.close(img)
+				}
+			}
+		}
+		this._canvases.length = 0
+		this.gallery = undefined
+		this.bundleTours = undefined
+		this._engine._book3d = false
+		this.current.set(undefined)
+	}
+
+	/**
+	 * Opens a multi-image gallery/album (`swipe`, `switch`, `book3d`, `grid`) directly from
+	 * in-memory {@link Models.ImageBundle.BundleImage} items and a {@link Models.GalleryConfig},
+	 * without requiring a published `bundle.json`.
+	 * @param items The bundle images to display in the gallery.
+	 * @param config Gallery layout and behavior configuration.
+	 * @returns The created {@link Gallery} controller, or `undefined` if disconnected or `items` is empty.
+	 */
+	async openGallery(
+		items: Models.ImageBundle.BundleImage[],
+		config: Models.GalleryConfig,
+	): Promise<Gallery | undefined> {
+		await this.#print()
+		if (!this.isConnected || items.length === 0) {
+			return undefined
+		}
+		if (this.gallery || this._canvases.length > 0) {
+			this.closeGallery()
+		}
+		const gallery = Gallery._fromBundles(items, this._engine, config)
+		if (gallery === null) {
+			return undefined
+		}
+		await gallery._openOn(this)
+		return gallery
+	}
+
+	/**
+	 * Sets or updates the 360° space data dynamically, syncing the current image's
+	 * `rotationY` if applicable and rebuilding all waypoints.
+	 * @param space The updated space data, or `undefined` to clear.
+	 */
+	setSpaceData(space: Models.Spaces.Space | undefined): void {
+		this.spaceData = space
+		const cur = this.$current
+		if (cur?._is360 && cur.camera !== undefined) {
+			const spaceImg = space?.images.find((img) => img.id === cur.id)
+			if (spaceImg?.rotationY != null && spaceImg.rotationY !== cur.camera.rotationY) {
+				cur.camera.setRotationY(spaceImg.rotationY)
+			}
+		}
+		this.refreshWaypoints()
+	}
+
+	/**
+	 * Forces `<micrio-markers>` to rebuild/update all `<micrio-waypoint>` elements from
+	 * the current {@link spaceData}, even when `targetId` is unchanged.
+	 */
+	refreshWaypoints(): void {
+		this._spaceRevision.update((n) => n + 1)
+	}
+
+	/**
 	 * Closes an opened MicrioImage and removes its canvas from the engine.
 	 *
 	 * The image stays in the element's list of loaded images, so opening it again (or making it
@@ -1112,7 +1206,7 @@ export class HTMLMicrioElement extends MicrioElement {
 			return
 		}
 		if (this._engine._sog) {
-			this._sogRenderer.dispose()
+			this.#sogRenderer?.dispose()
 			this._engine._sog = false
 			this._engine._sogHybrid = false
 			this._engine._sogSettled = true

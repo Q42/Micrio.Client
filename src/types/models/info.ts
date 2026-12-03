@@ -1,5 +1,7 @@
 import type { Camera } from './camera'
 import type { Assets } from './assets'
+import type { Attributes } from './attributes'
+import type { Grid } from './grid'
 import type { RevisionType } from './common'
 import type { Writable } from '$core/store'
 import type { MicrioImage } from '$core/image'
@@ -99,6 +101,10 @@ export namespace ImageInfo {
 		isPng?: boolean
 		/** The tiled image is in DeepZoom format */
 		isDeepZoom?: boolean
+		/** The image tiles are stored in a single-file bundle served via IIIF tile endpoints */
+		isBundle?: boolean
+		/** Optional IIIF service base URL override for bundled tile images */
+		iiifBase?: string
 		/** The image has a IIIF source */
 		isIIIF?: boolean
 		/** Use a custom, single source uri for the zoomable image / video */
@@ -180,6 +186,8 @@ export namespace ImageInfo {
 		embedFadeDuration?: number
 		/** When being re-shown, always restart */
 		embedRestartWhenShown?: boolean
+		/** How embedded images/videos are rendered: `'auto'` (default heuristics), `'true'` (force WebGL), or `'false'` (force HTML). */
+		embedsInsideGl?: Attributes.EmbedGLMode
 		/** Don't stop drawing frames when idle */
 		keepRendering?: boolean
 		/** Skip the deepest zoom levels */
@@ -316,14 +324,22 @@ export namespace ImageInfo {
 
 		/** Grid display and interaction settings */
 		grid?: {
-			/** Click behavior for grid images: `'focus'` expands to full view, `'zoom'` zooms to the image's viewport */
-			clickable?: 'focus' | 'zoom'
+			/** Click behavior for grid images: `'focus'` expands to full view, `'zoom'` zooms to the image's viewport, `false` disables tile clicks */
+			clickable?: 'focus' | 'zoom' | false
 			/** Pan/zoom behavior: `'cells'` operates on the individual cell under the cursor, `'grid'` operates on the main grid container */
 			panZoom?: 'cells' | 'grid'
 			/** Transition duration for grid animations, in seconds */
 			transitionDuration?: number
 			/** Transition duration when going back, in seconds */
 			transitionDurationOut?: number
+			/** Optional image ID to start the grid immediately focussed on (single-image full view, zero flash) */
+			initialFocusId?: string
+			/** When true, omits the built-in floating close button while an image is focussed */
+			noCloseButton?: boolean
+			/** Named reusable Grid Effects authored for this grid album */
+			effects?: Grid.GridEffect[]
+			/** Optional ID of a GridEffect in `effects` to open the grid on immediately (without animating) */
+			startEffectId?: string
 		}
 
 		/** ADVANCED: A fragment shader for WebGL postprocessing
@@ -359,6 +375,15 @@ export namespace ImageInfo {
 		fileSize: number
 	}
 
+	/** Live comparison state between two layers of a multi-layer Omni object. */
+	export interface OmniLayerCompare {
+		mode: 'wipe' | 'blend'
+		layerA: number
+		layerB: number
+		/** Curtain split fraction `[0..1]` (for `wipe`) or blend alpha `[0..1]` (for `blend`). */
+		position: number
+	}
+
 	export interface OmniSettings {
 		/** Number of frames */
 		frames: number
@@ -372,8 +397,8 @@ export namespace ImageInfo {
 		distance: number
 		/** Adjust the center for an object */
 		offsetX: number
-		/** Put the labels on the side of the object */
-		sideLabels?: boolean
+		/** Derive camera distance, FOV, vertical angle and horizontal offset automatically from embedded SOG metadata */
+		autoCamera?: boolean
 		/**
 		 * Which frame is 0deg rotation.
 		 * @deprecated Read nowhere in this client, and exposed by no dashboard page — a legacy
@@ -387,6 +412,8 @@ export namespace ImageInfo {
 		sog?: SogInfo[]
 		/** Optional starting layer idx */
 		layerStartIndex?: number
+		/** Layer switching / comparison presentation for multi-layer Omni objects */
+		layerMode?: 'switch' | 'crossfade' | 'wipe' | 'blend'
 		/** Hide the rotation dial */
 		noDial?: boolean
 		/** Show degrees on dial */
@@ -481,6 +508,8 @@ export interface GalleryConfig {
 	type?: 'swipe' | 'switch' | 'grid' | 'book3d'
 	startId?: string
 	sort?: 'name' | '-name' | 'created' | '-created' | 'random'
+	/** Optional explicit page order (image IDs) overriding `sort`; any unlisted images follow in `sort` order. */
+	pageOrder?: string[]
 	isSpreads?: boolean
 	coverPages?: number
 	archive?: string
@@ -494,5 +523,9 @@ export interface GalleryConfig {
 	grid?: {
 		clickable?: 'focus' | 'zoom' | false
 		panZoom?: 'cells' | 'grid'
+		initialFocusId?: string
+		noCloseButton?: boolean
+		effects?: Grid.GridEffect[]
+		startEffectId?: string
 	}
 }

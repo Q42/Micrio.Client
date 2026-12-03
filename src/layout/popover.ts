@@ -18,10 +18,6 @@ import './popover.css'
 
 /** Custom element rendering a modal popover for pages, marker content, and galleries */
 class MicrioPopover extends MicrioElement<PopoverProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-popover'
-
-	#props: Partial<PopoverProps> = {}
 	#dialog!: HTMLDialogElement
 
 	/** @internal */
@@ -37,7 +33,7 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 		this.#dialog = createElement('dialog', {
 			events: {
 				close: () => {
-					const p = this.#props.popover
+					const p = this._props.popover
 					const marker = p && 'marker' in p ? p.marker : undefined
 					const image = p && 'marker' in p ? p.image : undefined
 					const current = image ? get(image.state.marker) : undefined
@@ -62,24 +58,16 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 
 		// Button titles and content are translated, so re-render on a UI language change
 		this._watchLater(micrio._lang, () => {
-			this.#render()
+			this._render()
 		})
-
-		this.#render()
 	}
 
 	/** @internal */
-	_setProps(props: Partial<PopoverProps>) {
-		if (props.popover !== undefined) {
-			this.#props.popover = props.popover
+	protected _render() {
+		if (this.#dialog === undefined) {
+			return
 		}
-		if (this.isConnected) {
-			this.#render()
-		}
-	}
-
-	#render() {
-		const p = this.#props.popover
+		const p = this._props.popover
 		const micrio = this._getMicrio()
 		if (!micrio || !p) {
 			return
@@ -194,15 +182,35 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 					const data = micrio.$current?.$data
 					switch (button.type) {
 						case 'marker': {
+							if (!button.action) {
+								break
+							}
+							if (micrio.$current?.id === '' && micrio.gallery?._openMarker(button.action)) {
+								break
+							}
 							micrio.$current?.state.marker.set(button.action)
 							break
 						}
 						case 'mtour': {
-							micrio.state.tour.set(data?.markerTours?.find((t) => t.id === button.action))
+							const mt = (micrio.bundleTours ?? []).concat(data?.markerTours ?? []).find((t) => t.id === button.action)
+							if (mt) {
+								mt.initialStep = 0
+								mt.currentStep = 0
+								micrio.state.tour.set(mt)
+							}
 							break
 						}
 						case 'vtour': {
-							micrio.state.tour.set(data?.tours?.find((t) => t.id === button.action))
+							const vt = data?.tours?.find((t) => t.id === button.action)
+							if (vt) {
+								micrio.state.tour.set(vt)
+							}
+							break
+						}
+						case 'gridEffect': {
+							if (button.action && micrio.gallery?.grid) {
+								void micrio.gallery.grid.runEffect(button.action).catch(() => {})
+							}
 							break
 						}
 					}
@@ -355,4 +363,4 @@ class MicrioPopover extends MicrioElement<PopoverProps> {
 	}
 }
 
-customElements.define(MicrioPopover.tag, MicrioPopover)
+customElements.define('micrio-popover', MicrioPopover)

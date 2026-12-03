@@ -161,6 +161,8 @@ export namespace ImageData {
 
 		/** If an image has multiple layers, switch to this layer */
 		imageLayer?: number
+		/** Omni-objects with multiple layers: only display this marker on the specified layer indices (omitted/empty = all layers) */
+		visibleLayers?: number[]
 
 		/** Content type, for displaying */
 		type?: 'default' | 'image' | 'audio' | 'video' | 'media' | 'link' | 'waypoint' | 'cluster'
@@ -198,11 +200,22 @@ export namespace ImageData {
 		/** Positional audio asset */
 		positionalAudio?: Assets.AudioLocation
 
+		/** Marker tours that include this marker (used to auto-start cross-image tours and auto-bundle tour owners) */
+		tours?: MarkerTourRef[]
+
 		/** Optional function that overrides all behavior */
 		onclick?: (m: ImageData.Marker) => void
 
 		/** Additional options */
 		data?: MarkerData
+	}
+
+	/** Reference from a marker to a marker tour that includes it */
+	export interface MarkerTourRef {
+		/** The Micrio ID of the image that owns the marker tour */
+		micrioId: string
+		/** The ID of the marker tour */
+		tourId: string
 	}
 
 	/** Optional individual marker settings */
@@ -236,6 +249,10 @@ export namespace ImageData {
 		micrioSplitLink?: string
 		/** Grid tour transition animation */
 		gridTourTransition?: Grid.MarkerFocusTransition
+		/** Named album GridEffect ID or inline GridEffect executed when this marker opens inside a grid */
+		gridEffect?: string | Grid.GridEffect
+		/** Optional grid behavior when this marker closes (`'keep'` default, `'back'`, or `'reset'`) */
+		gridEffectOnClose?: 'keep' | 'back' | 'reset'
 		/** Optional custom settings. This is the "Custom JSON" field in the marker editor */
 		_meta?: {
 			/** For in grid multi-image tour, this step is in grid view */
@@ -412,6 +429,8 @@ export namespace ImageData {
 		scrollable?: boolean
 		/** Don't reset view when tour ends */
 		keepLastStep?: boolean
+		/** Zoom out to full view before transitioning to another image/page in multi-image or album tours */
+		zoomOutBeforeTransition?: boolean
 		/** Chapter-based multi-video serial tour */
 		isSerialTour?: boolean
 		/** Print the chapters in the interface */
@@ -459,7 +478,7 @@ export namespace ImageData {
 		/** Localized button title */
 		i18nTitle: { [key: string]: string }
 		/** Button action type */
-		type: 'close' | 'marker' | 'mtour' | 'vtour' | 'link'
+		type: 'close' | 'marker' | 'mtour' | 'vtour' | 'gridEffect' | 'link'
 		/** The action value */
 		action?: string
 		/** Link opens in net tab */

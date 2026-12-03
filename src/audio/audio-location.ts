@@ -1,7 +1,6 @@
 import type { Models } from '$types/models'
 import type { HTMLMicrioElement } from '$core/element'
-import { normalize3 } from '$utils/math'
-import { mainGain } from './audio-controller'
+import { mainGain, sphereToCartesian } from './audio-controller'
 
 /** The global scope as a plain object, so runtime-provided globals can be probed with `in`. */
 const globals: object = globalThis
@@ -10,6 +9,9 @@ const globals: object = globalThis
 function isAudioBufferCache(value: unknown): value is Record<string, AudioBuffer> {
 	return typeof value === 'object' && value !== null
 }
+
+/** In-flight audio fetches/decodes keyed by source URL so concurrent markers share one request. */
+const inFlightBuffers = new Map<string, Promise<AudioBuffer>>()
 
 /** Decoded-audio cache shared across player instances, keyed by source URL. */
 function audioBufferCache(): Record<string, AudioBuffer> {
@@ -64,15 +66,10 @@ export class MicrioAudioLocation {
 			if (is360) {
 				this.#panner.refDistance = item.radius * (r / 4)
 				this.#panner.maxDistance = item.radius * (r / 3)
-				const xR = marker.x * -Math.PI * 2
-				const yR = (marker.y - 0.5) * -Math.PI
-				const _x = Math.cos(yR) * Math.sin(xR) * r
-				const _y = Math.sin(yR) * r
-				const _z = Math.cos(yR) * Math.cos(xR) * r
-				this.#panner.positionX.value = _x
-				this.#panner.positionY.value = _y
-				this.#panner.positionZ.value = _z
-				const [nx, ny, nz] = normalize3(_x, _y, _z)
+				const [px, py, pz, nx, ny, nz] = sphereToCartesian(marker.x, marker.y, r)
+				this.#panner.positionX.value = px
+				this.#panner.positionY.value = py
+				this.#panner.positionZ.value = pz
 				this.#panner.orientationX.value = nx
 				this.#panner.orientationY.value = ny
 				this.#panner.orientationZ.value = nz
@@ -114,9 +111,17 @@ export class MicrioAudioLocation {
 			}
 			const buffers = audioBufferCache()
 			if (buffers[item.src] === undefined) {
-				buffers[item.src] = await fetch(item.src)
-					.then((res) => res.arrayBuffer())
-					.then((b) => ctx.decodeAudioData(b))
+				let pending = inFlightBuffers.get(item.src)
+				if (!pending) {
+					pending = fetch(item.src)
+						.then((res) => res.arrayBuffer())
+						.then((b) => ctx.decodeAudioData(b))
+						.finally(() => {
+							inFlightBuffers.delete(item.src)
+						})
+					inFlightBuffers.set(item.src, pending)
+				}
+				buffers[item.src] = await pending
 			}
 			// The fetch/decode can straddle the marker's teardown; playing then would create a
 			// source (and a repeat chain) on a panner that `#end()` already disconnected.

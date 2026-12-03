@@ -48,13 +48,32 @@ describe('marker icons', () => {
 		opened.viewer.destroy()
 	})
 
-	it('prints no icon and no default class for an image marker', async () => {
-		const opened = await openMarkers(markerBundle({ markers: [marker('m1', { type: 'image' })] }))
-		const el = opened.markerEl('m1')
-		expect(el?.querySelector('micrio-icon')).toBeNull()
-		expect(el?.querySelector('img')).toBeNull()
-		expect(el?.classList.contains('default')).toBe(false)
-		expect(el?.classList.contains('has-icon')).toBe(false)
+	it('draws the image, video, and audio icons for their marker types', async () => {
+		const opened = await openMarkers(
+			markerBundle({
+				markers: [
+					marker('m-img', { type: 'image' }),
+					marker('m-vid', { type: 'video' }),
+					marker('m-aud', { type: 'audio' }),
+					marker('m-cluster', { type: 'cluster' }),
+				],
+			}),
+		)
+		for (const [id, expected] of [
+			['m-img', icons.image[2]],
+			['m-vid', icons.video[2]],
+			['m-aud', icons.audio[2]],
+		] as const) {
+			const el = opened.markerEl(id)
+			expect(iconPath(el)).toBe(expected)
+			expect(el?.classList.contains('has-icon')).toBe(true)
+			expect(el?.classList.contains('default')).toBe(true)
+		}
+		const clusterEl = opened.markerEl('m-cluster')
+		expect(clusterEl?.querySelector('micrio-icon')).toBeNull()
+		expect(clusterEl?.querySelector('img')).toBeNull()
+		expect(clusterEl?.classList.contains('default')).toBe(false)
+		expect(clusterEl?.classList.contains('has-icon')).toBe(false)
 		opened.viewer.destroy()
 	})
 

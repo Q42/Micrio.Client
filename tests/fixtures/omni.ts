@@ -23,7 +23,7 @@ import { mountViewer, waitFor, type Viewer } from '../helpers/viewer'
  *
  * Image ids must be unique per fixture (`DataLoader`'s bundle cache and
  * `archive`'s loaded-body map are module-level and keyed by id). The per-call
- * base-36 tag does that, and the leading `AN` makes `decodeV5Id` read the id as
+ * base-36 tag does that, and the leading `Ae` makes `decodeV5Id` read the id as
  * a plain, non-360 WebP raster.
  */
 
@@ -51,8 +51,6 @@ export interface OmniOptions {
 	verticalAngle?: number
 	/** Centre X offset. */
 	offsetX?: number
-	/** Put the labels on the side of the object. */
-	sideLabels?: boolean
 	/** Extra settings merged under `omni`, for the settings a test wants to vary. */
 	omni?: Partial<Models.ImageInfo.OmniSettings>
 	/** Bundle version; below `5` `setup` skips the archive load entirely. */
@@ -91,7 +89,6 @@ export function omniFixture(opts: OmniOptions = {}): OmniFixture {
 		verticalAngle: opts.verticalAngle ?? 0,
 		distance: opts.distance ?? 0,
 		offsetX: opts.offsetX ?? 0,
-		...(opts.sideLabels === undefined ? {} : { sideLabels: opts.sideLabels }),
 		...(numLayers > 1
 			? { layers: Array.from({ length: numLayers }, (_, i) => ({ i18n: { en: `Layer ${i + 1}` } })) }
 			: {}),

@@ -6,6 +6,7 @@ import { DataLoader } from '$utils/dataLoader'
 import { getSpaceVector } from '$utils/space'
 import { i18n } from '$core/i18n/strings'
 import { createElement } from '$utils/dom'
+import { applyWaypointEditorChange, interceptEditorSelect } from '$editor/bridge'
 
 /** Props for the waypoint (spatial link indicator) custom element. @internal */
 export interface WaypointProps {
@@ -20,25 +21,26 @@ import './waypoint.css'
 
 /** Custom element rendering a 3D spatial link waypoint between images. */
 class MicrioWaypoint extends MicrioElement<WaypointProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-waypoint'
-
 	#props: Partial<WaypointProps> = { targetId: '' }
 
 	#clicked = false
 	#hidden = false
 	#targetImage: Models.ImageData.ImageData | undefined
+	#autoCoords!: Models.Spaces.WaypointCoords
 	#coords!: Models.Spaces.WaypointCoords
-	#iface!: Models.Spaces.WaypointInterface
+	#iface?: Models.Spaces.WaypointInterface
 	#fto: ReturnType<typeof setTimeout> | undefined
 	#vector!: Models.Camera.Vector
 	#click: (() => void) | undefined
 	#focus: (() => void) | undefined
+	#onmove: (() => void) | undefined
+	#viewUnsub: (() => void) | undefined
 
 	/** @internal */
 	_onMount() {
 		this.#setup()
 		this.#render()
+		this.addEventListener('change', this.#onChange)
 		// The button title is translated, so refresh it on a UI language change
 		const micrio = this._getMicrio()
 		if (micrio) {
@@ -100,12 +102,16 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 
 		const customCoords = settings?.coords ?? structuredClone(autoCoords)
 		const isCustom = customCoords.custom
+		this.#autoCoords = autoCoords
 		this.#coords = isCustom ? customCoords : autoCoords
 
 		this.classList.toggle('direction-up', v[1] < 0)
 		this.classList.toggle('direction-down', v[1] > 0)
 
 		const click = () => {
+			if (interceptEditorSelect(micrio, 'waypoint', { targetId, settings: this.#props.settings })) {
+				return
+			}
 			if (image.$settings._markers?.noMarkerActions) {
 				return
 			}
@@ -116,7 +122,7 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 		}
 
 		const focus = () => {
-			if (image.$settings._markers?.noMarkerActions) {
+			if (get(micrio.editMode) || image.$settings._markers?.noMarkerActions) {
 				return
 			}
 			if (this.parentNode instanceof HTMLElement) {
@@ -138,11 +144,12 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 			}, 150)
 		}
 
+		let lastTransform = ''
 		const onmove = () => {
 			if (this.#hidden) {
 				return
 			}
-			this.style.transform = `matrix3d(${image.camera
+			const next = `matrix3d(${image.camera
 				.getMatrix(
 					this.#coords.x,
 					this.#coords.y,
@@ -157,6 +164,10 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 					true,
 				)
 				.join(',')})`
+			if (next !== lastTransform) {
+				lastTransform = next
+				this.style.transform = next
+			}
 		}
 
 		const hide = () => {
@@ -176,9 +187,9 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 			},
 		} as Models.Spaces.WaypointInterface & { click: () => void }
 
-		onmove()
-
-		this._addCleanup(image.state.view.subscribe(onmove))
+		this.#viewUnsub?.()
+		this.#viewUnsub = image.state.view.subscribe(onmove)
+		this.#onmove = onmove
 		void DataLoader._getData(targetId).then((d) => {
 			if (d) {
 				this.#targetImage = d
@@ -191,6 +202,23 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 		// Store handlers
 		this.#click = click
 		this.#focus = focus
+	}
+
+	#applyCoords() {
+		const customCoords = this.#props.settings?.coords
+		this.#coords = customCoords?.custom ? customCoords : this.#autoCoords
+		this.#onmove?.()
+	}
+
+	#onChange = (e: Event) => {
+		const { settings, needsRender } = applyWaypointEditorChange(e, this.#props.settings, this.#iface)
+		this.#props.settings = settings
+		if (this.isConnected) {
+			this.#applyCoords()
+			if (needsRender) {
+				this.#render()
+			}
+		}
 	}
 
 	#render() {
@@ -226,7 +254,10 @@ class MicrioWaypoint extends MicrioElement<WaypointProps> {
 	/** @internal */
 	_onDestroy() {
 		clearTimeout(this.#fto)
+		this.removeEventListener('change', this.#onChange)
+		this.#viewUnsub?.()
+		this.#viewUnsub = undefined
 	}
 }
 
-customElements.define(MicrioWaypoint.tag, MicrioWaypoint)
+customElements.define('micrio-waypoint', MicrioWaypoint)

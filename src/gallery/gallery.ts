@@ -8,9 +8,10 @@ import type { GalleryConfig } from '$types/models/info'
 import { i18n } from '$core/i18n/strings'
 import { get, writable } from '$core/store'
 import { Frame } from '$core/frame'
+import { Camera } from '$core/camera'
 import { OmniUI } from '$gallery/omni'
 import { SwipeGallery } from '$gallery/swipe'
-import { createElement } from '$utils/dom'
+import { createElement, isEditableTarget } from '$utils/dom'
 import { BookViewer } from '$book/main'
 import '$ui/button'
 
@@ -29,10 +30,6 @@ import './gallery.css'
  * and omni (dial + swipe gesture + layer menu).
  */
 class MicrioGallery extends MicrioElement<GalleryProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-gallery'
-
-	#props: GalleryProps = {}
 	/** Current page index (0-based) in the gallery timeline. */
 	#currentPage = -1
 	/** Index of the first image in the current page. */
@@ -45,6 +42,12 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	#parentImage!: MicrioImage
 	/** @internal */
 	#_ul: HTMLElement | null = null
+	#trackFillEl: HTMLElement | null = null
+	#tickEls: HTMLElement[] = []
+	#tickPages: number[] = []
+	#handleEl: HTMLElement | null = null
+	#handleLabelEl: HTMLElement | null = null
+	#hoverLabelEl: HTMLElement | null = null
 	#prevBtn: MicrioElement | null = null
 	#nextBtn: MicrioElement | null = null
 	/** @internal */
@@ -84,14 +87,14 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 
 		const settings = image.$settings
 		if (settings?.omni) {
-			this.#omni = new OmniUI(micrio, image, this, (c, total, d, getTile, engine, hasArchive) => {
-				this.#preloadRange(c, total, d, getTile, engine, hasArchive)
+			this.#omni = new OmniUI(micrio, image, this, (c, total, d, getTile, engine, hasArchive, dir) => {
+				this.#preloadRange(c, total, d, getTile, engine, hasArchive, dir)
 			})
 			void this.#omni.setup()
 			return
 		}
 
-		const { controller } = this.#props
+		const { controller } = this._props
 		if (!controller) {
 			return
 		}
@@ -107,13 +110,6 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			this.querySelector<MicrioElement>('micrio-button.rotateLeft')?._setProps({ title: $i18n._galleryRotateLeft })
 			this.querySelector<MicrioElement>('micrio-button.rotateRight')?._setProps({ title: $i18n._galleryRotateRight })
 		})
-	}
-
-	/** @internal */
-	_setProps(props: Partial<GalleryProps>) {
-		if (props.controller !== undefined) {
-			this.#props.controller = props.controller
-		}
 	}
 
 	/** Returns the X pixel position of a page in the scrubber bar. */
@@ -175,12 +171,18 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		if (this.#book3d) {
 			await this.#book3d.goto(page)
 		} else if (this.#swipeGallery) {
-			await this.#swipeGallery.animateTo(page, fast, duration, prevPage)
+			await this.#swipeGallery._animateTo(page, fast, duration, prevPage)
 		} else if (changed) {
 			const pageImages = this.#pageToImages[page]
 			const num = (pageImages?.length ?? 1) - 1
 			this.#parentImage.canvas?._setActiveImage(imgIdx, num)
 			this.#parentImage.camera.setView([0, 0, 1, 1])
+			const v = get(this.#parentImage.state.view)
+			if (v !== undefined) {
+				for (const idx of pageImages ?? []) {
+					this.#images[idx]?.state.view.set(v)
+				}
+			}
 		}
 		if (this.#parentImage.album) {
 			this.#parentImage.album.hooked = true
@@ -281,7 +283,11 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	/** Tracks hover position on scrubber (when not dragging). */
 	#scrubPointerMove = (e: PointerEvent | TouchEvent) => {
 		if (!this.#dragging) {
-			this.#hoverIdx = this.#getScrubXPercIdx(e)[1]
+			const nextHover = this.#getScrubXPercIdx(e)[1]
+			if (nextHover === this.#hoverIdx) {
+				return
+			}
+			this.#hoverIdx = nextHover
 		}
 		this.#updateScrubber()
 	}
@@ -408,12 +414,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 	#keydown = (e: KeyboardEvent) => {
 		// The handler is on `document`, so it also sees keys typed on the host page: arrows and
 		// Home/End in a text field are not gallery navigation. Same guard as the grid's handler.
-		const { target } = e
-		if (
-			e.defaultPrevented ||
-			(target instanceof HTMLElement &&
-				(target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))
-		) {
+		if (e.defaultPrevented || isEditableTarget(e.target)) {
 			return
 		}
 
@@ -524,11 +525,13 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		parent.album = album
 
 		if (this.#swipeGallery) {
-			this.#swipeGallery.setup(pageIdx, parent, engine)
+			this.#swipeGallery._setup(pageIdx, parent, engine)
 			this.#currentImageIdx = startImageIdx
 			this.#currentPage = pageIdx
 			this.#syncPageCamera()
+			controller._setZoomOutHandler(() => this.#swipeGallery?._zoomOutCurrentPage() ?? Promise.resolve())
 			this._addCleanup(() => {
+				controller._setZoomOutHandler()
 				parent.camera._zoomOverride = undefined
 				parent.camera._isZoomedInOverride = undefined
 			})
@@ -536,14 +539,36 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			album.hooked = true
 		} else if (isBook3D) {
 			this.#loadBook3d(parent, controller._items, startImageIdx, controller._config)
+			controller._setZoomOutHandler(() => this.#book3d?.flyToFullView() ?? Promise.resolve())
+			this._addCleanup(() => {
+				controller._setZoomOutHandler()
+			})
 		} else {
-			// Switch gallery: embed all images on the parent canvas
+			// Switch gallery: embed all images on the parent canvas, keeping each image's own
+			// Camera bound to the parent canvas so coordinates & marker views remap through `opts.area`.
 			for (const d of images) {
-				if ('state' in d && !('image' in d)) {
-					d.camera = parent.camera
+				d.camera ??= new Camera(d)
+				if (parent.canvas !== undefined) {
+					d.camera._bindEngineCanvas(parent.canvas)
 				}
-				void engine._addEmbed(d, parent, { opacity: 0, asImage: 'camera' in d })
+				void engine._addEmbed(d, parent, { opacity: 0, asImage: true })
 			}
+			this._addCleanup(
+				parent.state.view.subscribe((v) => {
+					if (v === undefined) {
+						return
+					}
+					for (const imgIndex of this.#pageToImages[this.#currentPage] ?? []) {
+						this.#images[imgIndex]?.state.view.set(v)
+					}
+				}),
+			)
+			controller._setZoomOutHandler(() =>
+				parent.camera.isZoomedOut() ? Promise.resolve() : parent.camera.flyToFullView(),
+			)
+			this._addCleanup(() => {
+				controller._setZoomOutHandler()
+			})
 			const pageImages = this.#pageToImages[pageIdx]
 			const num = (pageImages?.length ?? 1) - 1
 			parent.canvas?._setActiveImage(pageImages[0], num)
@@ -556,9 +581,9 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// Strip-swipe pointer events on the canvas element
 		if (this.#swipeGallery && images.length > 1) {
 			const swipeGallery = this.#swipeGallery
-			micrio.canvas.element.addEventListener('pointerdown', swipeGallery.handlePointerDown)
+			micrio.canvas.element.addEventListener('pointerdown', swipeGallery._handlePointerDown)
 			this._addCleanup(() => {
-				micrio.canvas.element.removeEventListener('pointerdown', swipeGallery.handlePointerDown)
+				micrio.canvas.element.removeEventListener('pointerdown', swipeGallery._handlePointerDown)
 			})
 		}
 
@@ -581,10 +606,16 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// A book requested while another is still animating would leave the first
 		// one's frame queued forever, and every later frame would keep running it
 		this.#book3d?._stop()
+		const visibleBookImages = new Set<MicrioImage>()
+		const imagesById = new Map<string, MicrioImage>()
+		for (const img of this.#images) {
+			imagesById.set(img.id, img)
+		}
 		const book3d = (this.#book3d = new BookViewer({
 			_canvas: micrio.canvas.element,
 			_images: items,
 			_startPageIdx: pageIdx,
+			_hardCover: typeof config.settings?.hardcover === 'boolean' ? config.settings.hardcover : undefined,
 			_lightingPreset: typeof config.settings?.lighting === 'string' ? config.settings.lighting : undefined,
 			_useIndividualAspects: individualAspects,
 			_seeThroughMargins: individualAspects,
@@ -592,25 +623,46 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			_onPageChange: (p: number) => {
 				void this.#goto(p)
 			},
+			_onPageFlipStart: (ev) => {
+				micrio.events._dispatch('book-page-flip', ev)
+			},
 			_onDraw: (_drawn: { id: string; bounds: [number, number, number, number] }[]) => {
-				for (const img of this.#images) {
-					const drawn = _drawn.find((d) => d.id === img.id)
-					img.visible.set(Boolean(drawn))
-					if (drawn) {
-						if (!img.camera._getXYDirectOverride) {
-							book3d._hookImageBook3d(img)
-						}
-						img.state.view.update(() => drawn.bounds)
+				const nextVisible = new Set<MicrioImage>()
+				for (const drawn of _drawn) {
+					const img = imagesById.get(drawn.id)
+					if (!img) {
+						continue
+					}
+					nextVisible.add(img)
+					if (!visibleBookImages.has(img)) {
+						visibleBookImages.add(img)
+						img.visible.set(true)
+					}
+					if (!img.camera._getXYDirectOverride) {
+						book3d._hookImageBook3d(img)
+					}
+					img.state.view.set(drawn.bounds)
+				}
+				for (const img of visibleBookImages) {
+					if (!nextVisible.has(img)) {
+						visibleBookImages.delete(img)
+						img.visible.set(false)
 					}
 				}
 			},
 		}))
 		micrio.events.unhookScroll()
 		micrio.events.unhookPinch()
+		for (const img of this.#images) {
+			book3d._hookImageBook3d(img)
+		}
 		parent.camera._zoomOverride = (n: number) => {
 			book3d.zoom(n)
 		}
 		parent.camera._isZoomedInOverride = () => book3d.isZoomedIn()
+		parent.camera._flyToFullViewOverride = (opts) => book3d.flyToFullView(opts)
+		const book3dController = book3d._createController()
+		this._props.controller?._setBook3d(book3dController)
 		void this.#book3d._ready.then(() => {
 			// A late resolve after the gallery was removed must not touch a torn-down parent.
 			if (!this.isConnected) {
@@ -618,6 +670,7 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 			}
 			parent._placed = true
 			this.#frameChanged()
+			micrio.events._dispatch('book-ready', book3dController)
 		})
 	}
 
@@ -678,28 +731,35 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		ul.addEventListener('touchstart', this.#scrubStart, { passive: false })
 
 		const trackFill = createElement('span')
+		this.#trackFillEl = trackFill
 		createElement('span', { parent: ul, children: [trackFill] })
 
-		createElement('span', {
-			parent: ul,
-			children: Array.from({ length: total }, (_, i) => {
-				if (dense && i % tickStep !== 0 && i !== total - 1) {
-					return null
-				}
-				return createElement('span', {
+		const tickEls: HTMLElement[] = []
+		const tickPages: number[] = []
+		for (let i = 0; i < total; i++) {
+			if (dense && i % tickStep !== 0 && i !== total - 1) {
+				continue
+			}
+			tickPages.push(i)
+			tickEls.push(
+				createElement('span', {
 					attrs: dense && i % (tickStep * 5) === 0 ? { 'data-major': '' } : {},
 					style: { left: `${total > 1 ? (i / (total - 1)) * 100 : 50}%` },
-				})
-			}),
-		})
+				}),
+			)
+		}
+		this.#tickEls = tickEls
+		this.#tickPages = tickPages
+		createElement('span', { parent: ul, children: tickEls })
 
-		createElement('button', {
+		this.#handleEl = createElement('button', {
 			parent: ul,
 			props: { role: 'slider', tabIndex: 0 },
 			attrs: { 'aria-label': 'Gallery position', 'aria-valuemin': '1', 'aria-valuemax': String(total) },
 		})
 
-		createElement('span', { parent: ul })
+		this.#handleLabelEl = createElement('span', { parent: ul })
+		this.#hoverLabelEl = createElement('span', { attrs: { 'data-part': 'hover-label' } })
 
 		const nextBtn = createElement('micrio-button', {
 			parent: this,
@@ -732,74 +792,59 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		}
 		const curr = this.#currentPage
 		const dense = total > 24
-		const tickStep = dense ? Math.max(1, Math.ceil(total / 24)) : 1
 		const fillPct = total > 1 ? (curr / (total - 1)) * 100 : 0
 		const left = this.#_ul && !this.#dragging ? this.#getX(curr) : this.#_left
 
-		const trackFill = this.querySelector<HTMLElement>('ul > :first-child > span')
+		const trackFill = this.#trackFillEl
 		if (trackFill) {
-			// This runs on every pointer move over the scrubber; an unchanged width is a layout
-			// invalidation and a style write for nothing.
 			const width = `${fillPct}%`
 			if (trackFill.style.width !== width) {
 				trackFill.style.width = width
 			}
 		}
 
-		const allTicks = this.querySelectorAll('ul > :nth-child(2) > span')
-		// The list has to stay 1:1 with the ticks `#buildScrubber` actually created (dense albums
-		// only render every `tickStep`-th page plus the last one). Including `i === curr` here added
-		// a phantom entry whenever the current page is off that grid, which shifted every later tick
-		// by one — so the active/hover marks landed on the wrong pages.
-		const visibleTicks: number[] = []
-		for (let i = 0; i < total; i++) {
-			if (!dense || i % tickStep === 0 || i === total - 1) {
-				visibleTicks.push(i)
-			}
-		}
-		for (const [idx, tick] of Array.from(allTicks).entries()) {
-			const i = visibleTicks[idx]
-			if (i === undefined) {
-				continue
-			}
+		for (let idx = 0; idx < this.#tickEls.length; idx++) {
+			const i = this.#tickPages[idx]
+			const tick = this.#tickEls[idx]
 			tick.toggleAttribute('data-active', i === curr)
 			tick.toggleAttribute('data-hover', i === this.#hoverIdx)
 		}
 
-		const handle = this.querySelector<HTMLElement>('ul > button')
+		const handle = this.#handleEl
 		if (handle) {
-			handle.style.left = `${left}px`
+			const leftPx = `${left}px`
+			if (handle.style.left !== leftPx) {
+				handle.style.left = leftPx
+			}
 			handle.classList.toggle('dragging', this.#dragging)
 			handle.setAttribute('aria-valuenow', String(curr + 1))
 		}
 
-		const hl = this.querySelector<HTMLElement>('ul > button + span')
+		const hl = this.#handleLabelEl
 		if (hl) {
-			hl.style.left = `${left}px`
+			const leftPx = `${left}px`
+			if (hl.style.left !== leftPx) {
+				hl.style.left = leftPx
+			}
 			hl.classList.toggle('dragging', this.#dragging)
-			// Both the label and the page count only change with the current page, so they are
-			// computed once here instead of summing every page on each pointer move.
 			const label = this.#pageLabel(curr)
 			if (hl.dataset.page !== label) {
 				hl.dataset.page = label
-				// The label is 1-based image numbers, so the total has to be the number of
-				// images (actual pages), not the number of pages/spreads the bar navigates.
 				hl.textContent = label + (dense ? ` / ${this.#images.length}` : '')
 			}
 		}
 
-		let hoverLabel = this.querySelector<HTMLElement>('[data-part="hover-label"]')
-		if (this.#hoverIdx >= 0 && this.#hoverIdx !== curr && !this.#dragging) {
-			if (!hoverLabel) {
-				hoverLabel = createElement('span', {
-					attrs: { 'data-part': 'hover-label' },
-					parent: this.querySelector('ul') ?? undefined,
-				})
+		const hoverLabel = this.#hoverLabelEl
+		if (hoverLabel) {
+			if (this.#hoverIdx >= 0 && this.#hoverIdx !== curr && !this.#dragging) {
+				if (!hoverLabel.isConnected) {
+					this.#_ul?.append(hoverLabel)
+				}
+				hoverLabel.style.left = `${total > 1 ? (this.#hoverIdx / (total - 1)) * 100 : 50}%`
+				hoverLabel.textContent = this.#pageLabel(this.#hoverIdx)
+			} else if (hoverLabel.isConnected) {
+				hoverLabel.remove()
 			}
-			hoverLabel.style.left = `${total > 1 ? (this.#hoverIdx / (total - 1)) * 100 : 50}%`
-			hoverLabel.textContent = this.#pageLabel(this.#hoverIdx)
-		} else {
-			hoverLabel?.remove()
 		}
 
 		if (this.#prevBtn) {
@@ -824,13 +869,20 @@ class MicrioGallery extends MicrioElement<GalleryProps> {
 		// `Frame` only removes a callback by running it, so a book left mid-flip keeps queuing its
 		// own frame forever — and keeps driving `img.visible`/`state.view` on this removed gallery.
 		// `#loadBook3d` already stops a book it replaces; the teardown path has to do the same.
-		this.#book3d?._stop()
-		this.#book3d = undefined
+		if (this.#book3d) {
+			this._props.controller?._setBook3d()
+			this.#book3d._stop()
+			this.#book3d = undefined
+			const micrio = this.#parentImage?.engine.micrio
+			if (micrio?.isConnected) {
+				micrio.events.hookZoom()
+			}
+		}
 		this.#omni?.destroy()
 		this.#omni = undefined
-		this.#swipeGallery?.destroy()
+		this.#swipeGallery?._destroy()
 		this.#swipeGallery = undefined
 	}
 }
 
-customElements.define(MicrioGallery.tag, MicrioGallery)
+customElements.define('micrio-gallery', MicrioGallery)

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { get } from '$core/store'
 import { archive } from '$utils/archive'
 import { restoreArchiveXhr, stubArchiveXhr } from '../../fixtures/grid'
@@ -140,6 +140,17 @@ describe('omni — setup', () => {
 
 		image?.omni?.goto(3)
 		expect(image?.canvas?._activeImageIdx).toBe(3)
+	})
+
+	it('defaults v5+ omni objects to instant frame switching and archive mode without settings.gallery', async () => {
+		const omni = await openOmni({ frames: 12 })
+		expect(omni.image.$settings.gallery?.type).toBeUndefined()
+		expect(omni.viewer.el._engine._hasArchive).toBe(true)
+
+		omni.omni.goto(1)
+		await settle(2)
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(0)
+		expect(omni.image.canvas?.images[1]?.opacity).toBe(1)
 	})
 })
 
@@ -316,6 +327,68 @@ describe('omni — layers', () => {
 		omni.image.state.layer.set(0)
 		expect(omni.image.canvas?.layer).toBe(0)
 		expect(dialOffset(dial)).toBeCloseTo(-90, 3)
+	})
+
+	it('preloads base frames from the active layer when switching layers and rotating', async () => {
+		const omni = await openOmni({ frames: 36, layers: 2 })
+		// Drain initial layer-0 idle preloads before observing layer-1 preloads
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 120)
+		})
+		const requested = new Set<number>()
+		const spy = vi.spyOn(omni.viewer.el._engine, '_getTexture').mockImplementation((_idx, src) => {
+			const match = src ? /\/(\d+)\/\d+\/0[_-]0\./.exec(src) : null
+			if (match) {
+				requested.add(Number(match[1]))
+			}
+		})
+
+		omni.image.state.layer.set(1)
+		omni.omni.goto(3)
+
+		// Layer 1 occupies frames 18..35; every neighbor across layer 1 must be preloaded
+		await waitFor(
+			() => requested.has(18) && requested.has(22) && requested.has(35),
+			2000,
+			'preloaded frames spanning layer 1 (18..35)',
+		)
+		for (const frameIdx of requested) {
+			expect(frameIdx).toBeGreaterThanOrEqual(18)
+			expect(frameIdx).toBeLessThan(36)
+		}
+		spy.mockRestore()
+	})
+
+	it('supports layer crossfade, curtain wipe, and opacity blend modes', async () => {
+		const omni = await openOmni({ frames: 24, layers: 2, omni: { layerMode: 'wipe' } })
+		expect(omni.viewer.el.querySelector('.micrio-omni-wipe-handle')).not.toBeNull()
+		expect(get(omni.image.state.layerCompare)).toEqual({ mode: 'wipe', layerA: 0, layerB: 1, position: 0.5 })
+		// Both layer frames at index 0 are active at full opacity for scissor wipe
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?.opacity).toBe(1)
+
+		// Live-switching to blend mounts the blend slider and dissolves upper layer over full-opacity lower layer
+		omni.image._settings.update((s) => ({ ...s, omni: s.omni ? { ...s.omni, layerMode: 'blend' } : s.omni }))
+		await settle(2)
+		const slider = omni.viewer.el.querySelector<HTMLInputElement>('.micrio-omni-blend input[type="range"]')
+		expect(slider).not.toBeNull()
+		if (slider) {
+			slider.value = '30'
+			slider.dispatchEvent(new Event('input'))
+		}
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?.opacity).toBeCloseTo(0.3, 4)
+
+		// Live-switching to crossfade clears compare UI and smoothly fades layer switch while keeping rotation instant
+		omni.image._settings.update((s) => ({ ...s, omni: s.omni ? { ...s.omni, layerMode: 'crossfade' } : s.omni }))
+		await settle(2)
+		expect(omni.viewer.el.querySelector('.micrio-omni-blend')).toBeNull()
+		expect(get(omni.image.state.layerCompare)).toBeUndefined()
+		omni.image.state.layer.set(1)
+		// Immediately after layer switch, lower stays 1 and upper starts fading up from 0 -> 1
+		expect(omni.image.canvas?.images[0]?.opacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?._tOpacity).toBe(1)
+		expect(omni.image.canvas?.images[12]?.opacity).toBeLessThan(1)
 	})
 
 	it('starts on the omni startIndex', async () => {

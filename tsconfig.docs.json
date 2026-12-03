@@ -13,7 +13,6 @@
 		"stripInternal": true,
 		"paths": {
 			"$types/*": ["./src/types/*"],
-			"$engine/*": ["./src/engine/*"],
 			"$core/*": ["./src/core/*"],
 			"$media/*": ["./src/media/*"],
 			"$ui/*": ["./src/ui/*"],
@@ -26,7 +25,8 @@
 			"$embed/*": ["./src/embed/*"],
 			"$layout/*": ["./src/layout/*"],
 			"$grid/*": ["./src/grid/*"],
-			"$book/*": ["./src/book/*"]
+			"$book/*": ["./src/book/*"],
+			"$editor/*": ["./src/editor/*"]
 		}
 	},
 	"typedocOptions": {

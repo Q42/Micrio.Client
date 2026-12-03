@@ -6,7 +6,7 @@ import type { EdgeConstraint, BendingConstraint } from '../geometry/mesh-utils'
 
 const EPS = 1e-12
 
-/** Structure-of-arrays constraint layout for cache-friendly iteration. */
+/** Structure-of-arrays constraint layout for cache-friendly iteration. @internal */
 export interface ConstraintSet {
 	count: number
 	i: Int32Array
@@ -14,6 +14,7 @@ export interface ConstraintSet {
 	restLength: Float32Array
 }
 
+/** @internal */
 export interface SubstepParams {
 	dt: number
 	solverIterations: number
@@ -24,7 +25,7 @@ export interface SubstepParams {
 	gravityEnabled: boolean
 }
 
-/** Flatten a mesh's {_i, _j, _restLength} constraint list into SoA buffers. */
+/** Flatten a mesh's {_i, _j, _restLength} constraint list into SoA buffers. @internal */
 export function buildConstraintSet(constraints: EdgeConstraint[] | BendingConstraint[]): ConstraintSet {
 	const count = constraints.length
 	const i = new Int32Array(count)
@@ -43,6 +44,7 @@ export function buildConstraintSet(constraints: EdgeConstraint[] | BendingConstr
  * Run one XPBD substep over all vertices and constraints.
  * Mutates `positions` / `velocities` in place and writes the start-of-step
  * position backup into `prevPositions`.
+ * @internal
  */
 export function runSubstep(
 	positions: Float32Array,
@@ -62,34 +64,20 @@ export function runSubstep(
 	// ── 0. Backup positions ──
 	prevPositions.set(positions)
 
-	// ── 1. Gravity ──
-	if (gravityEnabled) {
-		const gy = -gravity
-		for (let i = 0; i < N; i++) {
-			if (invMasses[i] > 0) {
-				velocities[i * 3 + 1] += gy * dt
-			}
-		}
-	}
-
-	// ── 2. Damping ──
+	// ── 1–3. Gravity, damping, and position prediction (fused single pass) ──
+	const gyDt = gravityEnabled ? -gravity * dt : 0
 	for (let i = 0; i < N; i++) {
 		if (invMasses[i] > 0) {
-			const vBase = i * 3
-			velocities[vBase] *= damping
-			velocities[vBase + 1] *= damping
-			velocities[vBase + 2] *= damping
-		}
-	}
-
-	// ── 3. Predict positions ──
-	for (let i = 0; i < N; i++) {
-		if (invMasses[i] > 0) {
-			const pBase = i * 3
-			const vBase = pBase
-			positions[pBase] += velocities[vBase] * dt
-			positions[pBase + 1] += velocities[vBase + 1] * dt
-			positions[pBase + 2] += velocities[vBase + 2] * dt
+			const b = i * 3
+			const vx = velocities[b] * damping
+			const vy = (velocities[b + 1] + gyDt) * damping
+			const vz = velocities[b + 2] * damping
+			velocities[b] = vx
+			velocities[b + 1] = vy
+			velocities[b + 2] = vz
+			positions[b] += vx * dt
+			positions[b + 1] += vy * dt
+			positions[b + 2] += vz * dt
 		}
 	}
 
@@ -103,12 +91,13 @@ export function runSubstep(
 		solveDistanceSet(positions, invMasses, bendingConstraints, alphaB, bendingLambda)
 	}
 
-	// ── 6. Floor collision ──
+	// ── 6–7. Floor collision & velocity update (fused single pass) ──
 	const invDt = 1 / dt
 	const floorBounce = 0.1
 	for (let i = 0; i < N; i++) {
 		if (invMasses[i] > 0) {
-			const pyPtr = i * 3 + 1
+			const b = i * 3
+			const pyPtr = b + 1
 			const py = positions[pyPtr]
 			if (py < pageFloor) {
 				const prevPy = prevPositions[pyPtr]
@@ -118,15 +107,8 @@ export function runSubstep(
 					prevPositions[pyPtr] = pageFloor + vy * floorBounce * dt
 				}
 			}
-		}
-	}
-
-	// ── 7. Update velocities ──
-	for (let i = 0; i < N; i++) {
-		if (invMasses[i] > 0) {
-			const b = i * 3
 			velocities[b] = (positions[b] - prevPositions[b]) * invDt
-			velocities[b + 1] = (positions[b + 1] - prevPositions[b + 1]) * invDt
+			velocities[pyPtr] = (positions[pyPtr] - prevPositions[pyPtr]) * invDt
 			velocities[b + 2] = (positions[b + 2] - prevPositions[b + 2]) * invDt
 		}
 	}
@@ -159,7 +141,8 @@ function solveDistanceSet(
 		let dx = ix - jx
 		let dy = iy - jy
 		let dz = iz - jz
-		const dist = Math.hypot(dx, dy, dz)
+		// oxlint-disable-next-line unicorn/prefer-modern-math-apis -- inner XPBD loop (~135k calls/frame); Math.sqrt avoids 3-arg Math.hypot overhead
+		const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
 		if (dist < EPS) {
 			continue
 		}

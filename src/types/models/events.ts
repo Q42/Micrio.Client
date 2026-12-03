@@ -4,6 +4,7 @@ import type { MicrioImage } from '$core/image'
 import type { ImageInfo } from './info'
 import type { ImageData } from './data'
 import type { Camera } from './camera'
+import type { Book3D } from './book3d'
 export type MicrioEvent<T = unknown> = Event & { detail: T }
 
 export interface MicrioEventDetails {
@@ -109,6 +110,10 @@ export interface MicrioEventDetails {
 	// Album viewing
 	/** Triggers on album image change, containing the ids of the currently shown image(s) */
 	'gallery-show': string[]
+	/** The 3D book viewer is initialized and ready for cinematic control */
+	'book-ready': Book3D.Controller
+	/** A 3D book page flip has started (useful for synchronized paper foley audio) */
+	'book-page-flip': Book3D.PageFlipEvent
 
 	// Grid views
 	/** The grid controller has initialized */

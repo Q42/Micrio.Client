@@ -99,6 +99,15 @@ export function writable<T>(value?: T): Writable<T> {
 		},
 		set(v: T) {
 			value = v
+			if (subs.size === 0) {
+				return
+			}
+			if (subs.size === 1) {
+				for (const fn of subs) {
+					fn(v)
+				}
+				return
+			}
 			// Snapshot: a subscriber may unsubscribe itself (or another) while being
 			// notified, which would otherwise skip the next subscriber in the Set.
 			for (const fn of Array.from(subs)) {
@@ -106,7 +115,8 @@ export function writable<T>(value?: T): Writable<T> {
 			}
 		},
 		update(fn: Updater<T>) {
-			this.set(fn(get(this)))
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- matches subscribe() above when created without initial value
+			this.set(fn(value as T))
 		},
 	}
 }

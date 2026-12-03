@@ -1,7 +1,7 @@
 import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import type { HTMLMicrioElement } from '$core/element'
-import { writable, get } from '$core/store'
+import { writable, get, skipFirst } from '$core/store'
 import { Browser } from '$utils/browser'
 import { normalize3 } from '$utils/math'
 import { imageHasAudio, volumeFor } from '$utils/media-settings'
@@ -141,10 +141,24 @@ class AudioPlaylist {
 // ── AudioController ──
 
 /** Manages spatial audio, playlist playback, and user interaction for Micrio images. */
+/** Converts 360° normalized `(x, y)` coordinates and radius `r` into Cartesian position + unit orientation. @internal */
+export function sphereToCartesian(x: number, y: number, r: number): [number, number, number, number, number, number] {
+	const xR = x * -Math.PI * 2
+	const yR = (y - 0.5) * -Math.PI
+	const px = Math.cos(yR) * Math.sin(xR) * r
+	const py = Math.sin(yR) * r
+	const pz = Math.cos(yR) * Math.cos(xR) * r
+	const [nx, ny, nz] = normalize3(px, py, pz)
+	return [px, py, pz, nx, ny, nz]
+}
+
 export class MicrioAudioController {
 	#micrio: HTMLMicrioElement
 	#image: MicrioImage
 	#playlist: AudioPlaylist | undefined
+	#musicKey = ''
+	#musicVolume = 1
+	#viewUnsub: (() => void) | undefined
 	#cleanups: (() => void)[] = []
 	/** True once `audio-init` has been reported for this controller. */
 	#inited = false
@@ -192,15 +206,8 @@ export class MicrioAudioController {
 
 		const moved = (x: number, y: number, z: number) => {
 			if (is360) {
-				x *= -Math.PI * 2
-				y -= 0.5
-				y *= -Math.PI
-				const r = 10 * (1 - z)
-				const _x = Math.cos(y) * Math.sin(x) * r
-				const _y = Math.sin(y) * r
-				const _z = Math.cos(y) * Math.cos(x) * r
-				setPosition(_x, _y, _z)
-				const [nx, ny, nz] = normalize3(_x, _y, _z)
+				const [px, py, pz, nx, ny, nz] = sphereToCartesian(x, y, 10 * (1 - z))
+				setPosition(px, py, pz)
 				setOrientation(nx, ny, nz)
 			} else {
 				setPosition((x - 0.5) * 2, (0.5 - y) * 2 * ar, z)
@@ -242,6 +249,41 @@ export class MicrioAudioController {
 			document.body.append(audio)
 		}
 
+		const syncViewListener = () => {
+			const hasPositional = Boolean(image.$data?.markers?.some((m) => Boolean(m.positionalAudio)))
+			if (_ctx && hasPositional) {
+				if (!this.#viewUnsub) {
+					this.#viewUnsub = image.state.view.subscribe((v) => {
+						if (!v) {
+							return
+						}
+						const d = Math.max(0, 1.05 - image.camera.getScale())
+						moved(v[0] + v[2] / 2, v[1] + v[3] / 2, d * (is360 ? 1 : 1.5))
+					})
+				}
+			} else if (this.#viewUnsub) {
+				this.#viewUnsub()
+				this.#viewUnsub = undefined
+			}
+		}
+
+		const syncPlaylist = () => {
+			const music = image.$data?.music
+			this.#musicVolume = music?.volume ?? 1
+			const key = music?.items.length ? `${music.loop ?? true}|${music.items.map((i) => i.src ?? '').join('\0')}` : ''
+			const vol = volumeFor(image, get(micrio._isMuted))
+			if (key !== this.#musicKey) {
+				this.#playlist?.destroy()
+				this.#playlist = undefined
+				this.#musicKey = key
+				if (music?.items.length) {
+					this.#playlist = new AudioPlaylist(music.items, music.loop ?? true, vol * this.#musicVolume)
+				}
+			} else if (this.#playlist) {
+				this.#playlist.setVolume(vol * this.#musicVolume)
+			}
+		}
+
 		this.#cleanups.push(
 			interacted.subscribe((b) => {
 				if (!b) {
@@ -266,30 +308,33 @@ export class MicrioAudioController {
 				// first moment the browser will allow it.
 				this.#playlist?.resume()
 				if (_ctx) {
-					const data = image.$data
-					if (data?.markers?.filter((m) => Boolean(m.positionalAudio)).length) {
-						this.#cleanups.push(
-							image.state.view.subscribe((v) => {
-								if (!v) {
-									return
-								}
-								const d = Math.max(0, 1.05 - image.camera.getScale())
-								moved(v[0] + v[2] / 2, v[1] + v[3] / 2, d * (is360 ? 1 : 1.5))
-							}),
-						)
-					}
+					syncViewListener()
 					this.#rebuildAudioLocations(micrio.$current)
 				}
 			}),
 		)
 
 		this.#cleanups.push(
-			micrio.current.subscribe((currentImage) => {
-				if (!currentImage || !_ctx) {
-					return
-				}
-				this.#rebuildAudioLocations(currentImage)
-			}),
+			micrio.current.subscribe(
+				skipFirst((currentImage) => {
+					if (!currentImage || !_ctx) {
+						return
+					}
+					this.#rebuildAudioLocations(currentImage)
+				}),
+			),
+		)
+
+		this.#cleanups.push(
+			image.data.subscribe(
+				skipFirst(() => {
+					syncPlaylist()
+					if (_ctx) {
+						syncViewListener()
+						this.#rebuildAudioLocations(micrio.$current)
+					}
+				}),
+			),
 		)
 
 		if (audio) {
@@ -316,12 +361,7 @@ export class MicrioAudioController {
 		}
 
 		// Render playlist if music data exists
-		const data = image.$data
-		const musicVolume = data?.music?.volume ?? 1
-		if (data?.music?.items.length) {
-			const vol = volumeFor(image, get(micrio._isMuted))
-			this.#playlist = new AudioPlaylist(data.music.items, data.music.loop ?? true, vol * musicVolume)
-		}
+		syncPlaylist()
 
 		this.#cleanups.push(
 			micrio._isMuted.subscribe((muted) => {
@@ -332,7 +372,7 @@ export class MicrioAudioController {
 				// The playlist plays through its own element instead of the master gain, so its
 				// level has to follow the mute state here too — the gain alone left it audible
 				// when muted and silent when unmuted.
-				this.#playlist?.setVolume(vol * musicVolume)
+				this.#playlist?.setVolume(vol * this.#musicVolume)
 				// A playlist that was never heard (opened muted, or refused by autoplay policy)
 				// starts now that the listener has asked for sound.
 				if (!muted) {
@@ -343,6 +383,8 @@ export class MicrioAudioController {
 	}
 
 	destroy() {
+		this.#viewUnsub?.()
+		this.#viewUnsub = undefined
 		for (const loc of this.#audioLocations) {
 			loc.destroy()
 		}

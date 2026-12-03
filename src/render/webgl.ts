@@ -72,11 +72,17 @@ export class WebGL {
 	/** Attribute location for texture coordinates. @internal */
 	#txtAttr = -1
 
-	/** WebGLBuffer for static texture coordinates. @internal */
+	/** WebGLBuffer for static 2D texture coordinates. @internal */
 	#txtBuffer!: WebGLBuffer
+
+	/** WebGLBuffer for static 360 sphere texture coordinates (created lazily on first 360 draw). @internal */
+	#txtBuffer360: WebGLBuffer | null = null
 
 	/** WebGLBuffer for dynamic vertex geometry (positions). @internal */
 	#geomBuffer!: WebGLBuffer
+
+	/** WebGLBuffer for static watermark quad vertices. @internal */
+	#wmVertBuffer!: WebGLBuffer
 
 	/** WebGLBuffer for watermark texture coordinates. @internal */
 	#wmTxtBuffer!: WebGLBuffer
@@ -307,7 +313,7 @@ export class WebGL {
 		}
 
 		// --- Buffer Setup ---
-		// Texture Coordinates Buffer (Static)
+		// Texture Coordinates Buffer (Static 2D; 360 buffer is created lazily on first 360 draw)
 		this.#txtAttr = gl.getAttribLocation(this.#program, 'aTextureCoord')
 		const txtBuffer = gl.createBuffer()
 		if (txtBuffer != null) {
@@ -316,17 +322,23 @@ export class WebGL {
 			throw new MicrioError('Failed to create WebGL texture buffer', { code: ErrorCodes.WEBGL_OUT_OF_MEMORY })
 		}
 		gl.bindBuffer(gl.ARRAY_BUFFER, this.#txtBuffer)
-		gl.bufferData(gl.ARRAY_BUFFER, Engine._textureBuffer, gl.STATIC_DRAW) // Use static buffer from Engine
+		gl.bufferData(gl.ARRAY_BUFFER, Engine._textureBuffer, gl.STATIC_DRAW)
 
-		// Watermark Texture Coordinates Buffer
+		// Watermark Vertex & Texture Coordinate Buffers (pre-allocated once)
+		const wmVertBuffer = gl.createBuffer()
 		const wmTxtBuffer = gl.createBuffer()
-		if (wmTxtBuffer != null) {
+		if (wmVertBuffer != null && wmTxtBuffer != null) {
+			this.#wmVertBuffer = wmVertBuffer
 			this.#wmTxtBuffer = wmTxtBuffer
 		} else {
 			throw new MicrioError('Failed to create WebGL watermark buffer', { code: ErrorCodes.WEBGL_OUT_OF_MEMORY })
 		}
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.#wmVertBuffer)
+		gl.bufferData(gl.ARRAY_BUFFER, this.#wmVerts, gl.STATIC_DRAW)
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.#wmTxtBuffer)
+		gl.bufferData(gl.ARRAY_BUFFER, this.#wmUvs.byteLength, gl.DYNAMIC_DRAW)
 
-		// Vertex Position Buffer (Dynamic - updated by Engine)
+		// Vertex Position Buffer (Dynamic - allocated once to max size for bufferSubData)
 		const geomBuffer = gl.createBuffer()
 		if (geomBuffer != null) {
 			this.#geomBuffer = geomBuffer
@@ -334,9 +346,11 @@ export class WebGL {
 			throw new MicrioError('Failed to create WebGL geometry buffer', { code: ErrorCodes.WEBGL_OUT_OF_MEMORY })
 		}
 		this.#posAttr = gl.getAttribLocation(this.#program, 'pos')
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.#geomBuffer)
+		gl.bufferData(gl.ARRAY_BUFFER, this.#micrio._engine._vertexBuffer360.byteLength, gl.DYNAMIC_DRAW)
 
 		// Link buffers to attributes initially
-		this.#linkBuffers()
+		this.#rebindBuffers()
 
 		// Ensure texture unit 0 is active (hoisted from per-tile path)
 		gl.activeTexture(gl.TEXTURE0)
@@ -356,22 +370,16 @@ export class WebGL {
 		}
 	}
 
-	/** Links the vertex and texture coordinate buffers to the shader attributes. @internal */
-	#linkBuffers(): void {
+	/** Rebinds tile attribute pointers without reallocating GPU buffers. @internal */
+	#rebindBuffers(): void {
 		const gl = this.#ctx
-		// Bind and buffer vertex position data (allocate to max size for bufferSubData compatibility)
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.#geomBuffer)
-		gl.bufferData(gl.ARRAY_BUFFER, this.#micrio._engine._vertexBuffer360.byteLength, gl.DYNAMIC_DRAW)
-
-		// Enable and configure texture coordinate attribute
 		gl.enableVertexAttribArray(this.#txtAttr)
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.#txtBuffer) // Bind static tex coord buffer
-		gl.vertexAttribPointer(this.#txtAttr, 2, gl.FLOAT, false, 0, 0) // 2 floats per vertex
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.#was360 && this.#txtBuffer360 ? this.#txtBuffer360 : this.#txtBuffer)
+		gl.vertexAttribPointer(this.#txtAttr, 2, gl.FLOAT, false, 0, 0)
 
-		// Enable and configure vertex position attribute
 		gl.enableVertexAttribArray(this.#posAttr)
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.#geomBuffer) // Bind dynamic position buffer
-		gl.vertexAttribPointer(this.#posAttr, 3, gl.FLOAT, false, 0, 0) // 3 floats per vertex
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.#geomBuffer)
+		gl.vertexAttribPointer(this.#posAttr, 3, gl.FLOAT, false, 0, 0)
 	}
 
 	/**
@@ -405,7 +413,12 @@ export class WebGL {
 		gl.bindTexture(gl.TEXTURE_2D, null)
 		// Delete buffers
 		gl.deleteBuffer(this.#txtBuffer)
+		if (this.#txtBuffer360) {
+			gl.deleteBuffer(this.#txtBuffer360)
+			this.#txtBuffer360 = null
+		}
 		gl.deleteBuffer(this.#geomBuffer)
+		gl.deleteBuffer(this.#wmVertBuffer)
 		gl.deleteBuffer(this.#wmTxtBuffer)
 		// Delete shader program
 		gl.deleteProgram(this.#program)
@@ -633,7 +646,7 @@ export class WebGL {
 			this._postprocessor._render()
 			// Re-bind the main program and buffers for subsequent Micrio rendering if needed
 			this.#ctx.useProgram(this.#program)
-			this.#linkBuffers()
+			this.#rebindBuffers()
 		}
 		if (this.#wmTexture) {
 			this.#drawWatermark()
@@ -668,10 +681,22 @@ export class WebGL {
 		// Determine number of vertices based on 360 or standard quad
 		const length = is360 ? 6 * segsX * segsY : 6
 
-		// If switching between 360 and standard rendering, re-buffer static texture coordinates
+		// If switching between 360 and standard rendering, point tex-coord attribute at the static buffer
 		if (is360 !== this.#was360) {
-			gl.bindBuffer(gl.ARRAY_BUFFER, this.#txtBuffer)
-			gl.bufferData(gl.ARRAY_BUFFER, is360 ? Engine._textureBuffer360 : Engine._textureBuffer, gl.STATIC_DRAW)
+			let buf = this.#txtBuffer
+			if (is360) {
+				if (!this.#txtBuffer360) {
+					this.#txtBuffer360 = gl.createBuffer()
+					gl.bindBuffer(gl.ARRAY_BUFFER, this.#txtBuffer360)
+					gl.bufferData(gl.ARRAY_BUFFER, Engine._textureBuffer360, gl.STATIC_DRAW)
+				} else {
+					gl.bindBuffer(gl.ARRAY_BUFFER, this.#txtBuffer360)
+				}
+				buf = this.#txtBuffer360 ?? this.#txtBuffer
+			} else {
+				gl.bindBuffer(gl.ARRAY_BUFFER, buf)
+			}
+			gl.vertexAttribPointer(this.#txtAttr, 2, gl.FLOAT, false, 0, 0)
 			// Re-bind geometry buffer
 			gl.bindBuffer(gl.ARRAY_BUFFER, this.#geomBuffer)
 			this.#was360 = is360
@@ -826,14 +851,13 @@ export class WebGL {
 		u[9] = h
 		u[10] = w
 
-		// Use geomBuffer for vertices
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.#geomBuffer)
-		gl.bufferData(gl.ARRAY_BUFFER, this.#wmVerts, gl.DYNAMIC_DRAW)
+		// Use dedicated static watermark vertex buffer (never mutates `#geomBuffer`)
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.#wmVertBuffer)
 		gl.vertexAttribPointer(this.#posAttr, 3, gl.FLOAT, false, 0, 0)
 
-		// Use wmTxtBuffer for UVs
+		// Update pre-allocated wmTxtBuffer UVs in place
 		gl.bindBuffer(gl.ARRAY_BUFFER, this.#wmTxtBuffer)
-		gl.bufferData(gl.ARRAY_BUFFER, this.#wmUvs, gl.DYNAMIC_DRAW)
+		gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.#wmUvs)
 		gl.vertexAttribPointer(this.#txtAttr, 2, gl.FLOAT, false, 0, 0)
 
 		// Draw
@@ -845,7 +869,6 @@ export class WebGL {
 			gl.uniform1i(this.#maskEnabledLoc, 1)
 			this.#lastMaskEnabled = 1
 		}
-		this.#linkBuffers() // Restores Engine buffer bindings (standard quad)
-		this.#was360 = false // Mark state as standard so next 360 draw triggers rebind
+		this.#rebindBuffers()
 	}
 }

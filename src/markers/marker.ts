@@ -6,6 +6,7 @@ import { getSpaceVector } from '$utils/space'
 import { DataLoader } from '$utils/dataLoader'
 import { createElement } from '$utils/dom'
 import { openSplit, closeSplit, parseSplitLink, getSplitSecondary, isSplitSecondary } from '$core/split'
+import { attachMarkerEditorBridge, interceptEditorSelect } from '$editor/bridge'
 
 /** Props for the individual marker custom element. @internal */
 export interface MarkerProps {
@@ -26,17 +27,12 @@ import './marker.css'
 
 /** Custom element representing a single interactive marker (default, link, media, or cluster type). */
 class MicrioMarker extends MicrioElement<MarkerProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-marker'
-
-	#props: Partial<MarkerProps> = {}
 	#opened = false
 	#behindCam = false
 	#x = 0
 	#y = 0
 	#scaleVal = 1
 	#w = 0
-	#matrix = ''
 	#fto: ReturnType<typeof setTimeout> | undefined
 	// Omni arc visibility: target frame index and [start, end] frame range
 	#omniIndex = 0
@@ -46,7 +42,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 
 	/** @internal */
 	_onMount() {
-		const { marker, image, forceHidden = false, clusterCount } = this.#props
+		const { marker, image, forceHidden = false, clusterCount } = this._props
 		const micrio = this._getMicrio()
 		if (!micrio || !image || !marker) {
 			return
@@ -70,31 +66,55 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		const markerSettings = image.$settings._markers ?? {}
 		const data = marker.data ?? {}
 		const noTitles =
-			Boolean(markerSettings.noTitles) ||
-			(!markerSettings.showTitles && marker.data?.showTitle === false) ||
-			Boolean(image.$settings.omni?.sideLabels)
-		const noToolTips = /[?&]micrioNoTooltips/.test(location.search) || Boolean(image.$settings.omni?.sideLabels)
+			Boolean(markerSettings.noTitles) || (!markerSettings.showTitles && marker.data?.showTitle === false)
+		const noToolTips = /[?&]micrioNoTooltips/.test(location.search)
 
 		// --- Auto-start tour integration (_markers.autoStartTour) ---
 
+		/** Whether a step string refers to this marker on this image. */
+		const matchesStep = (s: string): boolean =>
+			s === marker.id || s === `${marker.id},${image.id}` || s.startsWith(`${marker.id},`)
 		/** Whether a marker tour has this marker as one of its steps. */
-		const inTour = (t: Models.ImageData.MarkerTour): boolean => t.steps?.some((s) => s.startsWith(marker.id))
-		/** The marker tour to auto-start when this marker is opened, if it contains this marker. */
-		const autoStartMyTour: Models.ImageData.MarkerTour | undefined = markerSettings.autoStartTour
-			? (micrio._canvases.map((c) => c.$data?.markerTours?.find(inTour)).find((t) => Boolean(t)) ??
+		const inTour = (t: Models.ImageData.MarkerTour): boolean => t.steps?.some(matchesStep) ?? false
+		const findTourByRef = (ref: Models.ImageData.MarkerTourRef): Models.ImageData.MarkerTour | undefined =>
+			(micrio.bundleTours ?? []).find((t) => t.id === ref.tourId) ??
+			micrio._canvases.map((c) => c.$data?.markerTours?.find((t) => t.id === ref.tourId)).find((t) => Boolean(t)) ??
+			micrio.gallery?._images
+				.map((i) => i.$data?.markerTours?.find((t) => t.id === ref.tourId))
+				.find((t) => Boolean(t)) ??
+			DataLoader._getBundleImageSync(ref.micrioId)?.data?.markerTours?.find((t) => t.id === ref.tourId)
+
+		/** Resolves the marker tour to auto-start when this marker is opened (checking `marker.tours` first). */
+		const resolveAutoStartTour = (): Models.ImageData.MarkerTour | undefined => {
+			if (!markerSettings.autoStartTour) {
+				return undefined
+			}
+			for (const ref of marker.tours ?? []) {
+				const found = findTourByRef(ref)
+				if (found && inTour(found)) {
+					return found
+				}
+			}
+			return (
+				micrio._canvases.map((c) => c.$data?.markerTours?.find(inTour)).find((t) => Boolean(t)) ??
 				(micrio.bundleTours ?? []).find(inTour) ??
-				micrio.gallery?._images.map((i) => i.$data?.markerTours?.find(inTour)).find((t) => Boolean(t)))
-			: undefined
-		/** This marker's step index within its auto-start tour. */
-		const myTourStep = autoStartMyTour?.steps.findIndex((s) => s.startsWith(marker.id))
+				micrio.gallery?._images.map((i) => i.$data?.markerTours?.find(inTour)).find((t) => Boolean(t))
+			)
+		}
+		const getTourStepIndex = (t: Models.ImageData.MarkerTour | undefined): number | undefined => {
+			if (!t) {
+				return undefined
+			}
+			const exact = t.steps.findIndex((s) => s === marker.id || s === `${marker.id},${image.id}`)
+			return exact >= 0 ? exact : t.steps.findIndex(matchesStep)
+		}
 		/** Always start the auto-start tour from step 0 instead of from this marker's step. */
 		const startTourAtBeginning = Boolean(markerSettings.autoStartTourAtBeginning)
 		/** This marker's custom grid action, temporarily suppressed when the tour restarts at step 0. */
 		const gridAction = data._meta?.gridAction
+		const { gridEffect } = data
 
-		// For 3d books, no camera animations
-		const isBook3d = micrio.$current?.album?.info?.type === 'book3d'
-		let view = isBook3d ? undefined : marker.view
+		let { view } = marker
 
 		// Derive marker view from video tour
 		if (marker.videoTour) {
@@ -115,10 +135,12 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 
 		const cluster = marker.type === 'cluster'
 		let icon: string | undefined
-		if (!cluster && marker.type === 'link') {
-			icon = 'link'
-		} else if (marker.type === 'media') {
-			icon = 'play'
+		if (!cluster) {
+			if (marker.type === 'link' || marker.type === 'video' || marker.type === 'audio' || marker.type === 'image') {
+				icon = marker.type
+			} else if (marker.type === 'media') {
+				icon = 'play'
+			}
 		}
 		// A `customIconIdx` that no longer resolves (the icon was removed from the image)
 		// falls back to the marker's own icon and then the image-wide one
@@ -178,11 +200,23 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		}
 
 		const scales = Boolean(marker.data?.scales) || Boolean(image.$settings.markersScale)
+		let lastMat = ''
+		let lastX = Number.NaN
+		let lastY = Number.NaN
+		let lastScale = Number.NaN
+		let lastBehind: boolean | undefined
+		let lastMat3d: boolean | undefined
 		const moved = () => {
 			if (image._is360 && scales) {
-				this.#matrix = image.camera.getMatrix(marker.x, marker.y, 1, 1, 0, 0, 0).join(',')
-				this.style.setProperty('--mat', `matrix3d(${this.#matrix})`)
-				this.classList.add('mat3d')
+				const mat = image.camera.getMatrix(marker.x, marker.y, 1, 1, 0, 0, 0).join(',')
+				if (mat !== lastMat) {
+					lastMat = mat
+					this.style.setProperty('--mat', `matrix3d(${mat})`)
+				}
+				if (lastMat3d !== true) {
+					lastMat3d = true
+					this.classList.add('mat3d')
+				}
 			} else {
 				const xy = image.camera._getXYDirect(marker.x, marker.y, {
 					radius: marker.radius,
@@ -199,22 +233,38 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 						this.#behindCam = this.#w < 0
 					}
 				}
-				this.style.setProperty('--x', `${this.#x}px`)
-				this.style.setProperty('--y', `${this.#y}px`)
-				if (scales) {
+				if (this.#x !== lastX) {
+					lastX = this.#x
+					this.style.setProperty('--x', `${this.#x}px`)
+				}
+				if (this.#y !== lastY) {
+					lastY = this.#y
+					this.style.setProperty('--y', `${this.#y}px`)
+				}
+				if (scales && this.#scaleVal !== lastScale) {
+					lastScale = this.#scaleVal
 					this.style.setProperty('--scale', `${this.#scaleVal}`)
 				}
-				this.classList.remove('mat3d')
-				this.classList.toggle('behind', this.#behindCam)
+				if (lastMat3d !== false) {
+					lastMat3d = false
+					this.classList.remove('mat3d')
+				}
+				if (lastBehind !== this.#behindCam) {
+					lastBehind = this.#behindCam
+					this.classList.toggle('behind', this.#behindCam)
+				}
 			}
 		}
 
 		const click = () => {
+			if (interceptEditorSelect(micrio, 'marker', marker)) {
+				return
+			}
 			if (marker.onclick) {
 				marker.onclick(marker)
 				return
 			}
-			if (markerSettings.noMarkerActions) {
+			if (image.$settings._markers?.noMarkerActions) {
 				return
 			}
 			if (marker.type === 'cluster') {
@@ -227,7 +277,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		}
 
 		const focus = () => {
-			if (markerSettings.noMarkerActions) {
+			if (get(micrio.editMode) || image.$settings._markers?.noMarkerActions) {
 				return
 			}
 			if (this.parentNode instanceof HTMLElement) {
@@ -275,6 +325,9 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		 * image was shown again) rather than opened, so its one-shot actions are skipped.
 		 */
 		const activated = async (restored = false) => {
+			if (get(micrio.editMode)) {
+				return
+			}
 			if (this.#opened) {
 				if (!get(micrio.state.popup)) {
 					image.state.marker.set(undefined)
@@ -284,7 +337,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 			this.#opened = true
 			this.classList.add('opened')
 			clearTimeout(this.#fto)
-			if (markerSettings.noMarkerActions) {
+			if (image.$settings._markers?.noMarkerActions) {
 				return
 			}
 			events._dispatch('marker-open', marker)
@@ -302,27 +355,46 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 
 			// When the auto-start tour has to restart from its first step, don't fly to this
 			// marker's own view first and suppress its grid action: the tour takes over.
+			const autoStartTourNow = resolveAutoStartTour()
+			const myTourStepNow = getTourStepIndex(autoStartTourNow)
 			const immediatelyStartMyTourAtBeginning =
-				autoStartMyTour !== undefined &&
+				autoStartTourNow !== undefined &&
 				startTourAtBeginning &&
-				myTourStep !== undefined &&
-				myTourStep > 0 &&
-				autoStartMyTour.id !== $tour?.id
+				myTourStepNow !== undefined &&
+				myTourStepNow > 0 &&
+				autoStartTourNow.id !== $tour?.id
 			if (immediatelyStartMyTourAtBeginning) {
 				if (data._meta) {
 					delete data._meta.gridAction
+				}
+				if (data.gridEffect !== undefined) {
+					delete data.gridEffect
 				}
 				setTimeout(() => {
 					if (data._meta) {
 						data._meta.gridAction = gridAction
 					}
+					if (gridEffect !== undefined) {
+						data.gridEffect = gridEffect
+					}
 				}, 100)
 			}
 
 			await tick()
+			// Switch to the marker's target omni layer when opening
+			if (
+				marker.imageLayer !== undefined &&
+				marker.imageLayer >= 0 &&
+				marker.imageLayer < (omni?.layers?.length ?? 1)
+			) {
+				image.state.layer.set(marker.imageLayer)
+			}
 			// Started before the primary camera moves, so both panes of a split animate at once
 			const splitFlown = !immediatelyStartMyTourAtBeginning && flySplitToLink()
-			if (!immediatelyStartMyTourAtBeginning && view && !data.noAnimate && !marker.videoTour) {
+			// When a marker inside a Grid carries a `gridEffect`, let the Grid controller drive
+			// framing so `marker.view` can remain set for tag-zoom presets without fighting the grid.
+			const handledByGridEffect = data.gridEffect !== undefined && micrio.gallery?.grid !== undefined
+			if (!immediatelyStartMyTourAtBeginning && !handledByGridEffect && view && !data.noAnimate && !marker.videoTour) {
 				image.camera
 					.flyToView(view, {
 						omniIndex: image._isOmni && savedViewRotation === undefined ? this.#omniIndex : undefined,
@@ -376,7 +448,7 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 				image.state.marker.set(marker)
 				return
 			}
-			if (markerSettings.noMarkerActions) {
+			if (get(micrio.editMode) || image.$settings._markers?.noMarkerActions) {
 				return
 			}
 
@@ -384,8 +456,24 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 			events._dispatch('marker-opened', marker)
 
 			// Auto-start this marker's tour, at this marker's step (or from the beginning)
+			let autoStartMyTour = resolveAutoStartTour()
+			if (!autoStartMyTour && !$tour && markerSettings.autoStartTour && marker.tours?.length) {
+				await Promise.all(marker.tours.map((ref) => DataLoader._getBundleImage(ref.micrioId)))
+				for (const ref of marker.tours) {
+					const ownerTours = DataLoader._getBundleTours(ref.micrioId)
+					if (ownerTours?.length && !micrio.bundleTours) {
+						micrio.bundleTours = ownerTours
+					}
+					const found = findTourByRef(ref) ?? ownerTours?.find((t) => t.id === ref.tourId)
+					if (found && inTour(found)) {
+						autoStartMyTour = found
+						break
+					}
+				}
+			}
+			const myTourStep = getTourStepIndex(autoStartMyTour)
 			if (autoStartMyTour && !$tour) {
-				const startStep = startTourAtBeginning ? 0 : (myTourStep ?? 0)
+				const startStep = startTourAtBeginning ? 0 : Math.max(0, myTourStep ?? 0)
 				autoStartMyTour.initialStep = startStep
 				// `currentStep` is sticky between runs, so set it too, or the tour would resume elsewhere
 				autoStartMyTour.currentStep = startStep
@@ -524,8 +612,10 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 		 */
 		const clearForLink = () => {
 			// Keep the popup and the camera: the popup is what the linked image shows, and the
-			// tour/camera hand-off continues on the image being opened.
+			// tour/camera hand-off continues on the image being opened. Clear `_openedView` first
+			// so `zoomOutAfterClose` does not fly the outgoing image back out while it crossfades.
 			close(true, true)
+			image._openedView = undefined
 			image.state.marker.set(undefined)
 		}
 
@@ -703,10 +793,8 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 			this._watchLater(micrio._lang, applyLabel)
 		}
 
-		// Initial position
-		if (!marker.noMarker) {
-			moved()
-		}
+		// `image.state.view.subscribe` above already called `moved()` synchronously on mount.
+		this._addCleanup(attachMarkerEditorBridge(this, marker, micrio, moved))
 
 		// Marker tags as classes
 		if (marker.tags) {
@@ -717,14 +805,9 @@ class MicrioMarker extends MicrioElement<MarkerProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<MarkerProps>) {
-		Object.assign(this.#props, props)
-	}
-
-	/** @internal */
 	_onDestroy() {
 		clearTimeout(this.#fto)
 	}
 }
 
-customElements.define(MicrioMarker.tag, MicrioMarker)
+customElements.define('micrio-marker', MicrioMarker)

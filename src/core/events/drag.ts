@@ -148,12 +148,14 @@ export class DragHandler {
 		}
 
 		// Calculate delta and call camera pan on the originating image (not re-hit-testing)
-		if (this.#ctx._vars._drag._prev) {
-			this.#ctx._vars._drag._image?.camera.pan(this.#ctx._vars._drag._prev[0] - cX, this.#ctx._vars._drag._prev[1] - cY)
+		const prev = this.#ctx._vars._drag._prev
+		if (prev) {
+			this.#ctx._vars._drag._image?.camera.pan(prev[0] - cX, prev[1] - cY)
+			prev[0] = cX
+			prev[1] = cY
+		} else {
+			this.#ctx._vars._drag._prev = [cX, cY]
 		}
-
-		// Store current coordinates as previous for next move event
-		this.#ctx._vars._drag._prev = [cX, cY]
 	}
 
 	/**

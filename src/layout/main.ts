@@ -2,7 +2,9 @@ import { MicrioElement } from '$core/component'
 import type { Models } from '$types/models'
 import type { Writable } from '$core/store'
 import type { MicrioImage } from '$core/image'
-import { get, tick, writable } from '$core/store'
+import type { HTMLMicrioElement } from '$core/element'
+import type { Gallery } from '$gallery/controller'
+import { get, skipFirst, tick, writable } from '$core/store'
 import { Frame } from '$core/frame'
 import { isSplitSecondary } from '$core/split'
 import { DataLoader } from '$utils/dataLoader'
@@ -68,13 +70,13 @@ import './main.css'
 
 /** Main layout custom element that orchestrates all UI layers (logo, controls, markers, popups, etc.) @internal */
 export class MicrioMain extends MicrioElement<MainProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-main'
-
-	#props: MainProps = {}
 	#info: Models.ImageInfo.ImageInfo | undefined
 	#settings: Writable<Models.ImageInfo.Settings> | undefined
 	#settingsUnsub: (() => void) | undefined
+	#gridMarkersUnsub: (() => void) | undefined
+	#dataUnsubs = new Map<MicrioImage, () => void>()
+	#galleryShown: Gallery | undefined
+	#omniImageShown: MicrioImage | undefined
 	#firstInited = false
 	/** The tour the currently shown tour element was built for. @internal */
 	#tourShown: Models.ImageData.VideoTour | Models.ImageData.MarkerTour | undefined
@@ -84,8 +86,8 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	#didStart: string[] = []
 	#logoOrg: Models.ImageInfo.Organisation | undefined
 	#activePopupMarkerId: string | undefined
-	#markerElements = new Map<string, HTMLElement>()
-	#embedElements = new Map<string, HTMLElement>()
+	#markerElements = new Map<MicrioImage, HTMLElement>()
+	#embedElements = new Map<MicrioImage, HTMLElement>()
 	#audioController: MicrioAudioController | undefined
 	/** The image the audio controller was built for: it captures that image's playlist and 360
 	 *  geometry, so moving to another audio image needs a fresh one. */
@@ -97,8 +99,6 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	#layers = [
-		'audio',
-		'media',
 		'logo',
 		'orgLogo',
 		'details',
@@ -200,12 +200,20 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			}),
 		)
 		this._addCleanup(() => this.#settingsUnsub?.())
-
-		this._provide('mediaPaused', writable<boolean>(false))
+		this._addCleanup(() => this.#gridMarkersUnsub?.())
+		this._addCleanup(() => {
+			this.#destroyAudio()
+		})
+		this._addCleanup(() => {
+			for (const unsub of this.#dataUnsubs.values()) {
+				unsub()
+			}
+			this.#dataUnsubs.clear()
+		})
 
 		const onlyMarkers = micrio.dataset.ui === 'markers'
 		if (onlyMarkers) {
-			this.#props.noHTML = true
+			this._props.noHTML = true
 		}
 
 		this._addCleanup(
@@ -222,6 +230,13 @@ export class MicrioMain extends MicrioElement<MainProps> {
 				this.#settingsUnsub = this.#settings?.subscribe(() => {
 					this.#queueSync()
 				})
+				this.#gridMarkersUnsub?.()
+				this.#gridMarkersUnsub = micrio.gallery?.grid?._markersShown.subscribe(
+					skipFirst(() => {
+						this.#queueSync()
+					}),
+				)
+				this.#syncDataSubscriptions(micrio)
 				if (!this.#logoOrg && DataLoader._getOrganisation()?.logo) {
 					this.#logoOrg = DataLoader._getOrganisation()
 				}
@@ -232,24 +247,49 @@ export class MicrioMain extends MicrioElement<MainProps> {
 				}
 
 				const d = c.$data
-				if (d && this.#didStart.indexOf(c.id) < 0) {
-					this.#didStart.push(c.id)
+				const galleryId = c.$settings.gallery?.id
+				const startKey = c.id || (galleryId ? `__gallery__:${galleryId}` : '__gallery__')
+				if (d && !get(micrio.editMode) && this.#didStart.indexOf(startKey) < 0) {
 					const autoStart = c.$settings.start
-					if (autoStart) {
+					const galleryHost = micrio.gallery?.hostImage
+					let galleryStartKey: string | undefined
+					if (galleryHost) {
+						const hostGalleryId = galleryHost.$settings.gallery?.id
+						galleryStartKey = hostGalleryId ? `__gallery__:${hostGalleryId}` : '__gallery__'
+					}
+					const inheritedFromGallery =
+						Boolean(c.id) &&
+						Boolean(autoStart) &&
+						galleryStartKey !== undefined &&
+						this.#didStart.includes(galleryStartKey) &&
+						galleryHost?.$settings.start?.type === autoStart?.type &&
+						galleryHost?.$settings.start?.id === autoStart?.id
+					this.#didStart.push(startKey)
+					if (autoStart && !inheritedFromGallery) {
 						void tick()
 							.then(tick)
 							.then(() => {
-								if (get(micrio.state.popover) || get(micrio.state.marker) || get(micrio.state.tour)) {
+								if (
+									get(micrio.editMode) ||
+									get(micrio.state.popover) ||
+									get(micrio.state.marker) ||
+									get(micrio.state.tour)
+								) {
 									return
 								}
 								switch (autoStart.type) {
 									case 'marker': {
+										if (c.id === '' && micrio.gallery?._openMarker(autoStart.id)) {
+											break
+										}
 										c.state.marker.set(autoStart.id)
 										break
 									}
 									case 'markerTour': {
-										const mt = d.markerTours?.find((t) => t.id === autoStart.id)
+										const mt = (micrio.bundleTours ?? []).concat(d.markerTours ?? []).find((t) => t.id === autoStart.id)
 										if (mt) {
+											mt.initialStep = 0
+											mt.currentStep = 0
 											micrio.state.tour.set(mt)
 										}
 										break
@@ -276,12 +316,18 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			}),
 		)
 
+		this._addCleanup(
+			micrio._visible.subscribe(() => {
+				this.#syncDataSubscriptions(micrio)
+				this.#queueSync()
+			}),
+		)
 		for (const store of [
-			micrio._visible,
 			micrio.state.popup,
 			micrio.state.popover,
 			micrio.state.tour,
 			micrio.state.marker,
+			micrio._spaceRevision,
 		]) {
 			this._addCleanup(
 				store.subscribe(() => {
@@ -299,10 +345,32 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	/** @internal */
-	_setProps(props: Partial<MainProps>) {
-		Object.assign(this.#props, props)
-		if (this.isConnected) {
-			this.#queueSync()
+	protected _render() {
+		this.#queueSync()
+	}
+
+	#syncDataSubscriptions(micrio: HTMLMicrioElement): void {
+		const active = new Set<MicrioImage>(get(micrio._visible))
+		if (micrio.$current) {
+			active.add(micrio.$current)
+		}
+		for (const [img, unsub] of this.#dataUnsubs) {
+			if (!active.has(img)) {
+				unsub()
+				this.#dataUnsubs.delete(img)
+			}
+		}
+		for (const img of active) {
+			if (!this.#dataUnsubs.has(img)) {
+				this.#dataUnsubs.set(
+					img,
+					img.data.subscribe(
+						skipFirst(() => {
+							this.#queueSync()
+						}),
+					),
+				)
+			}
 		}
 	}
 
@@ -333,10 +401,10 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		const $info = this.#info
 		const $settings = this.#settings ? get(this.#settings) : undefined
 		const $data = micrio.$current ? get(micrio.$current.data) : undefined
-		const { error } = this.#props
-		const loadingProgress = this.#props.loadingProgress ?? 1
-		const noHTML = this.#props.noHTML ?? false
-		const noLogo = this.#props.noLogo ?? noHTML
+		const { error } = this._props
+		const loadingProgress = this._props.loadingProgress ?? 1
+		const noHTML = this._props.noHTML ?? false
+		const noLogo = this._props.noLogo ?? noHTML
 		const isMobile = micrio.canvas.$isMobile
 
 		const _360 = micrio.$current?._is360
@@ -371,17 +439,10 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			if (!this.#audioController) {
 				this.#audioImage = micrio.$current
 				this.#audioController = new MicrioAudioController(micrio, micrio.$current)
-				this._addCleanup(() => {
-					this.#destroyAudio()
-				})
 			}
 		} else {
 			this.#destroyAudio()
 		}
-
-		this.#show('media', Boolean(videoSrc) && Boolean($info), () => {
-			return createElement('div')
-		})
 
 		this.#show('logo', showLogo, () => createElement('micrio-logo'))
 
@@ -400,14 +461,19 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		this.#show('toolbar', showToolbar, () => createElement('micrio-toolbar'))
 
 		const $visible = get(micrio._visible)
+		const $gridMarkersShown = micrio.gallery?.grid ? get(micrio.gallery.grid._markersShown) : []
+		const markerImages =
+			$gridMarkersShown.length > 0 ? Array.from(new Set([...$visible, ...$gridMarkersShown])) : $visible
 		this.#syncImageLayer(
 			this.#markerElements,
 			'micrio-markers',
 			'markers',
-			$visible,
+			markerImages,
 			showMarkers,
 			(i) =>
-				!i.opts?.isEmbed && !isSplitSecondary(i) && (Boolean(i.$data?.markers?.length) || Boolean(micrio.spaceData)),
+				(!i.opts?.isEmbed || Boolean(i.opts?.useParentCamera)) &&
+				!isSplitSecondary(i) &&
+				(Boolean(i.$data?.markers?.length) || Boolean(micrio.spaceData)),
 		)
 
 		this.#syncImageLayer(
@@ -438,6 +504,14 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		const grid = micrio.$current?.grid
 		if (grid) {
 			this.#place('grid', grid)
+		}
+
+		const omniImage = $settings?.omni ? micrio.$current : undefined
+		if (micrio.gallery !== this.#galleryShown || omniImage !== this.#omniImageShown) {
+			this.#elements.get('gallery')?.remove()
+			this.#elements.set('gallery', null)
+			this.#galleryShown = micrio.gallery
+			this.#omniImageShown = omniImage
 		}
 
 		this.#show(
@@ -490,6 +564,8 @@ export class MicrioMain extends MicrioElement<MainProps> {
 						parent: this,
 					}),
 				)
+			} else if (existing instanceof MicrioElement) {
+				existing._setProps?.({ marker: $popupMarker })
 			}
 		} else if (!existing?.isConnected) {
 			// Don't remove — let the popup animate out via its destroying class
@@ -542,7 +618,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 
 	#syncImageLayer(
-		map: Map<string, HTMLElement>,
+		map: Map<MicrioImage, HTMLElement>,
 		tag: string,
 		layerKey: string,
 		visible: MicrioImage[],
@@ -550,22 +626,22 @@ export class MicrioMain extends MicrioElement<MainProps> {
 		hasContent: (img: MicrioImage) => boolean,
 	) {
 		const filtered = visible.filter((i): i is MicrioImage => hasContent(i))
-		const visibleIds = new Set(filtered.map((i) => i.id))
+		const visibleSet = new Set(filtered)
 
-		for (const [id, el] of map) {
-			if (!visibleIds.has(id)) {
+		for (const [img, el] of map) {
+			if (!visibleSet.has(img)) {
 				el.remove()
-				map.delete(id)
+				map.delete(img)
 			}
 		}
 
 		if (enabled && this.#isRegistered(tag)) {
 			for (const img of filtered) {
-				if (map.has(img.id)) {
+				if (map.has(img)) {
 					continue
 				}
 				const el = createElement(tag, { setProps: { image: img } })
-				map.set(img.id, el)
+				map.set(img, el)
 				this.#placeAt(el, layerKey)
 			}
 		} else {
@@ -591,4 +667,4 @@ export class MicrioMain extends MicrioElement<MainProps> {
 	}
 }
 
-customElements.define(MicrioMain.tag, MicrioMain)
+customElements.define('micrio-main', MicrioMain)

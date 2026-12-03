@@ -336,17 +336,10 @@ describe('Viewport', () => {
 		expect(v.set(400, 300, 0, 0, 2, 1.5, false)).toBe(true)
 	})
 
-	it('reports a change on every update that carries a non-zero offset', () => {
-		// The unchanged-check compares `left`/`top` against the *raw* arguments while it
-		// compares width/height against `arg * ratio`. With a non-zero left or top the two
-		// can never match, so `set()` reports a change even when every stored value is
-		// already correct. The result is a redundant viewport dirty flag, not wrong numbers
-		// (the next line assigns the same scaled values), but it is the one asymmetry in
-		// this method. Pinned so a fix has to update this test.
+	it('returns false for a repeated set even when the input carries a non-zero offset', () => {
 		const v = new Viewport()
 		expect(v.set(400, 300, 10, 20, 2, 1.5, true)).toBe(true)
-		expect(v.set(400, 300, 10, 20, 2, 1.5, true)).toBe(true)
-		// The stored values are still the scaled ones, not accumulated
+		expect(v.set(400, 300, 10, 20, 2, 1.5, true)).toBe(false)
 		expect([v.width, v.height, v.left, v.top]).toEqual([800, 600, 20, 40])
 	})
 

@@ -23,11 +23,10 @@ import './marker-content.css'
 
 /** Custom element that renders a marker's rich content (title, body, media, images, embeds). */
 class MicrioMarkerContent extends MicrioElement<MarkerContentProps> {
-	/** HTML tag name for this custom element. @internal */
-	static tag = 'micrio-marker-content'
-
 	/** @internal */
 	_title: HTMLElement | undefined
+
+	#lastMarker: Models.ImageData.Marker | undefined
 
 	/** @internal */
 	protected _render() {
@@ -44,8 +43,10 @@ class MicrioMarkerContent extends MicrioElement<MarkerContentProps> {
 		}
 
 		const $_lang = get(micrio._lang)
+		const sameMarker = marker === this.#lastMarker
+		this.#lastMarker = marker
 		const key = `${marker.id}::${$_lang}::${noEmbed}::${noImages}::${noGallery}`
-		if (!this._checkRenderKey(key)) {
+		if (!this._checkRenderKey(key) && sameMarker) {
 			return
 		}
 
@@ -138,11 +139,14 @@ class MicrioMarkerContent extends MicrioElement<MarkerContentProps> {
 				})
 
 				const figure = createElement('figure')
+				const iiifBase = (
+					this._getMicrio()?.$current?.$info?.iiifBase ?? `https://iiif.${isDev ? 'micrio.dev' : 'micr.io'}`
+				).replace(/\/$/, '')
 				createElement('img', {
 					props: {
 						alt: getTitle(asset) ?? '',
 						src: asset.micrioId
-							? `https://iiif.${isDev ? 'micrio.dev' : 'micr.io'}/${asset.micrioId}/full/${singleImage ? `^${Math.min(asset.width, 640)},` : '^,320'}/0/default.webp`
+							? `${iiifBase}/${asset.micrioId}/full/${singleImage ? `^${Math.min(asset.width, 640)},` : '^,320'}/0/default.webp`
 							: asset.src,
 					},
 					parent: figure,
@@ -211,6 +215,11 @@ class MicrioMarkerContent extends MicrioElement<MarkerContentProps> {
 			})
 		}
 	}
+
+	/** @internal */
+	_onDestroy() {
+		this.#lastMarker = undefined
+	}
 }
 
-customElements.define(MicrioMarkerContent.tag, MicrioMarkerContent)
+customElements.define('micrio-marker-content', MicrioMarkerContent)

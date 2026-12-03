@@ -3,8 +3,11 @@ import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import { GridActionType } from './actions'
 import { get } from '$core/store'
+import { isRecord } from '$utils/object'
+import { parseGridEffectPayload } from './effects'
 
-function switchToGrid(grid: Grid): void {
+/** @internal */
+export function switchToGrid(grid: Grid): void {
 	const focus = grid.$focussed
 	if (!focus) {
 		return
@@ -21,11 +24,6 @@ function switchToGrid(grid: Grid): void {
 		})
 		// An aborted layout animation rejects; that is expected and must stay handled
 		.catch(() => {})
-}
-
-/** True for non-null objects; the starting point for narrowing event data. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null
 }
 
 /** Narrows a `tour-event` payload to a tour event, checking the fields the grid reads. */
@@ -60,107 +58,137 @@ export function createTourEventHandler(grid: Grid): (e: Event) => void {
 }
 
 /** One grid action handler: the action's data, its duration and the open marker's focus transition. */
-type ActionHandler = (data?: string, duration?: number, transition?: Models.Grid.MarkerFocusTransition) => void
+type ActionHandler = (
+	grid: Grid,
+	data?: string,
+	duration?: number,
+	transition?: Models.Grid.MarkerFocusTransition,
+) => void
 
-const handlerMaps = new WeakMap<Grid, Record<number, ActionHandler>>()
-
-function getHandlerMap(grid: Grid): Record<number, ActionHandler> {
-	let map = handlerMaps.get(grid)
-	if (!map) {
-		map = {
-			[GridActionType.focus]: (data, duration, transition) => {
-				const spl = data?.split('|').map((s) => s.trim())
-				const name = spl?.[0] ?? ''
-				const imgs = name
-					.split(',')
-					.map((i) => grid._imageMap.get(i.trim()))
-					.filter((i): i is MicrioImage => i !== undefined)
-				if (imgs.length === 1) {
-					grid.gridFocus(imgs[0], { duration, transition }).catch(() => {})
-				} else if (imgs.length > 0) {
-					grid
-						.set(
-							imgs.map((i) => ({ id: i.id, size: [1] as [number, number?] })),
-							{
-								duration,
-								horizontal: spl?.[1] === 'h',
-							},
-						)
-						.catch(() => {})
-				}
-			},
-
-			[GridActionType.flyTo]: (data, duration) => {
-				// Ids that are not part of the current layout are dropped: naming none of them has
-				// to warn, and a mixed list must not pad the box out with unresolved defaults.
-				const images = (data?.split(',') ?? [])
-					.map((s) => grid._current.find((i) => i.id === s.trim()))
-					.filter((i): i is MicrioImage => i !== undefined)
-				if (images.length > 0) {
-					const xs = images.map((i) => i.opts.area?.[0] ?? 0)
-					const ys = images.map((i) => i.opts.area?.[1] ?? 0)
-					const right = Math.max(...images.map((i) => (i.opts.area?.[0] ?? 0) + (i.opts.area?.[2] ?? 1)))
-					const bottom = Math.max(...images.map((i) => (i.opts.area?.[1] ?? 0) + (i.opts.area?.[3] ?? 1)))
-					const minX = Math.min(...xs)
-					const minY = Math.min(...ys)
-					grid.image.camera
-						.flyToView([minX, minY, right - minX, bottom - minY], { duration: duration ? duration * 1000 : undefined })
-						.catch(() => {})
-				} else {
-					console.warn('Given image IDs gave no current displayed images')
-				}
-			},
-
-			[GridActionType.focusTagged]: (data, duration) => {
-				grid._flyToMarkers(data, duration).catch(() => {})
-			},
-
-			[GridActionType.focusWithTagged]: (data, duration) => {
-				grid._flyToMarkers(data, duration, true).catch(() => {})
-			},
-
-			[GridActionType.reset]: (_data, duration) => {
-				grid.reset(duration).catch(() => {})
-			},
-
-			[GridActionType.back]: (_data, duration) => {
-				grid.back(duration).catch(() => {})
-			},
-
-			[GridActionType.switchToGrid]: () => {
-				switchToGrid(grid)
-			},
-
-			[GridActionType.nextFadeDuration]: (data) => {
-				grid._nextCrossFadeDuration = Number(data)
-			},
-
-			[GridActionType.filterTourImages]: (data, duration) => {
-				const t = get(grid.micrio.state.tour)
-				if (!t || !('steps' in t) || !t.stepInfo) {
-					return
-				}
-				const ids = t.stepInfo.map((s) => s.micrioId)
-				const imgs = ids
-					.filter((id, i) => ids.indexOf(id) === i)
-					.map((i) => grid._imageMap.get(i))
-					.filter((i): i is MicrioImage => Boolean(i))
-				if (imgs.length > 0) {
-					grid
-						.set(
-							imgs.map((i) => ({ id: i.id, size: [1] as [number, number?] })),
-							{
-								duration,
-								horizontal: data === 'h',
-							},
-						)
-						.catch(() => {})
-				}
-			},
+const handlers: Record<number, ActionHandler> = {
+	[GridActionType.focus]: (grid, data, duration, transition) => {
+		const spl = data?.split('|').map((s) => s.trim())
+		const name = spl?.[0] ?? ''
+		const imgs = name
+			.split(',')
+			.map((i) => grid._imageMap.get(i.trim()))
+			.filter((i): i is MicrioImage => i !== undefined)
+		if (imgs.length === 1) {
+			grid.gridFocus(imgs[0], { duration, transition }).catch(() => {})
+		} else if (imgs.length > 0) {
+			grid
+				.set(
+					imgs.map((i) => ({ id: i.id, size: [1] as [number, number?] })),
+					{
+						duration,
+						horizontal: spl?.[1] === 'h',
+					},
+				)
+				.catch(() => {})
 		}
-		handlerMaps.set(grid, map)
-	}
-	return map
+	},
+
+	[GridActionType.flyTo]: (grid, data, duration) => {
+		// Ids that are not part of the current layout are dropped: naming none of them has
+		// to warn, and a mixed list must not pad the box out with unresolved defaults.
+		const images = (data?.split(',') ?? [])
+			.map((s) => grid._current.find((i) => i.id === s.trim()))
+			.filter((i): i is MicrioImage => i !== undefined)
+		if (images.length > 0) {
+			let bottom = -Infinity,
+				minX = Infinity,
+				minY = Infinity,
+				right = -Infinity
+			for (const img of images) {
+				const a = img.opts.area
+				const x0 = a?.[0] ?? 0
+				const y0 = a?.[1] ?? 0
+				const x1 = x0 + (a?.[2] ?? 1)
+				const y1 = y0 + (a?.[3] ?? 1)
+				if (x0 < minX) {
+					minX = x0
+				}
+				if (y0 < minY) {
+					minY = y0
+				}
+				if (x1 > right) {
+					right = x1
+				}
+				if (y1 > bottom) {
+					bottom = y1
+				}
+			}
+			grid.image.camera
+				.flyToView([minX, minY, right - minX, bottom - minY], { duration: duration ? duration * 1000 : undefined })
+				.catch(() => {})
+		} else {
+			console.warn('Given image IDs gave no current displayed images')
+		}
+	},
+
+	[GridActionType.focusTagged]: (grid, data, duration) => {
+		grid._flyToMarkers(data, duration).catch(() => {})
+	},
+
+	[GridActionType.focusWithTagged]: (grid, data, duration) => {
+		grid._flyToMarkers(data, duration, true).catch(() => {})
+	},
+
+	[GridActionType.reset]: (grid, _data, duration) => {
+		grid.reset(duration).catch(() => {})
+	},
+
+	[GridActionType.back]: (grid, _data, duration) => {
+		grid.back(duration).catch(() => {})
+	},
+
+	[GridActionType.switchToGrid]: (grid) => {
+		switchToGrid(grid)
+	},
+
+	[GridActionType.nextFadeDuration]: (grid, data) => {
+		grid._nextCrossFadeDuration = Number(data)
+	},
+
+	[GridActionType.effect]: (grid, data, duration, transition) => {
+		const parsed = parseGridEffectPayload(data)
+		if (parsed === undefined) {
+			console.warn('[Micrio Grid] Empty or invalid grid:effect payload:', data)
+			return
+		}
+		const sourceImageId = grid.$focussed?.id ?? grid.micrio.$current?.id
+		grid.runEffect(parsed, { duration, sourceImageId, focusTransition: transition }).catch(() => {})
+	},
+
+	[GridActionType.filterTourImages]: (grid, data, duration) => {
+		const t = get(grid.micrio.state.tour)
+		if (!t || !('steps' in t) || !t.stepInfo) {
+			return
+		}
+		const seen = new Set<string>()
+		const imgs: MicrioImage[] = []
+		for (const s of t.stepInfo) {
+			if (seen.has(s.micrioId)) {
+				continue
+			}
+			seen.add(s.micrioId)
+			const img = grid._imageMap.get(s.micrioId)
+			if (img) {
+				imgs.push(img)
+			}
+		}
+		if (imgs.length > 0) {
+			grid
+				.set(
+					imgs.map((i) => ({ id: i.id, size: [1] as [number, number?] })),
+					{
+						duration,
+						horizontal: data === 'h',
+					},
+				)
+				.catch(() => {})
+		}
+	},
 }
 
 /** True when `action` names a (non-numeric) member of {@link GridActionType}. */
@@ -185,9 +213,9 @@ export function handleAction(
 	if (grid._lastAction === key) {
 		return
 	}
-	const handler = typeof type === 'number' ? getHandlerMap(grid)[type] : undefined
+	const handler = typeof type === 'number' ? handlers[type] : undefined
 	if (handler) {
-		handler(data, duration, transition)
+		handler(grid, data, duration, transition)
 	} else {
 		console.warn('Warning: unknown grid tour event', action)
 	}

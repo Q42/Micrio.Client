@@ -4,11 +4,16 @@ import { DEFAULT_ASPECT } from './settings'
 /**
  * The page layout of a book: how the images are paired onto physical pages and
  * the aspect ratios each page (and each face) is initialised with.
+ * @internal
  */
 export interface PageLayout {
-	/** Number of physical pages: `ceil(images.length / 2)`. */
+	/** Number of physical pages (sheets): `ceil(images.length / 2)`. */
 	pageCnt: number
-	/** The image indices displayed on each page: `[0]`, then `[1, 2]`, `[3, 4]`, … */
+	/**
+	 * The image indices displayed on each reading position (spread): front cover
+	 * `[0]`, interior spreads `[1, 2]`, `[3, 4]`, …, and for an even image count
+	 * the closed back cover `[images.length - 1]`.
+	 */
 	pageIdxes: number[][]
 	/** The number of images in the book. */
 	totalImagePages: number
@@ -26,23 +31,24 @@ export interface PageLayout {
  * Pairs the book's images onto pages and computes the aspect ratios each page is
  * initialised with.
  *
- * Page 0 holds image 0 alone; every following page holds the pair `2p-1, 2p`, so
- * the covers are the outer pages of the book. Images with no usable dimensions
+ * Spread 0 holds image 0 alone (front cover); every following spread holds the
+ * pair `2s-1, 2s`, and for an even image count the final spread holds image
+ * `N - 1` alone (the closed back cover). Images with no usable dimensions
  * (`width`/`height` <= 0, or missing) contribute the default aspect instead of
  * skewing the average.
  *
  * Note that every page shares one geometry (the book-wide average aspect);
  * per-image aspects are honoured by rendering each texture in its own region of
  * the page (see `computeTexRegion`) rather than by resizing the page.
+ * @internal
  */
 export function computePageLayout(images: Models.ImageInfo.ImageInfo[]): PageLayout {
 	const pageCnt = Math.ceil(images.length / 2)
 	const totalImagePages = images.length
 
 	const pageIdxes: number[][] = [[0]]
-	for (let p = 1; p < pageCnt; p++) {
-		const first = 2 * p - 1
-		const last = 2 * p
+	for (let first = 1; first < images.length; first += 2) {
+		const last = first + 1
 		if (last < images.length) {
 			pageIdxes.push([first, last])
 		} else {
@@ -99,6 +105,7 @@ export function computePageLayout(images: Models.ImageInfo.ImageInfo[]): PageLay
  * mirrored), so the image's far edge sits on the spine (`uMin = 1 - fU`).
  * Otherwise the spine lies at sampled u = 0 and the image's near edge sits on it
  * (`uMin = 0`). Vertically the image stays centered.
+ * @internal
  */
 export function computeTexRegion(
 	texAspect: number,

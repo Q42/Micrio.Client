@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { get } from '$core/store'
 import type { Models } from '$types/models'
 import { marker } from '../../fixtures/bundles'
 import { markerBundle, openMarkers } from '../../fixtures/markers'
@@ -385,6 +386,113 @@ describe('markers — clickable areas', () => {
 		await settle(2)
 		// No WebGL sub-image is minted for the area
 		expect(opened.image()._embeds).toHaveLength(0)
+		opened.viewer.destroy()
+	})
+})
+
+describe('markers — reopen same image id', () => {
+	it('rebuilds the markers layer when an image is closed and reopened with the same id', async () => {
+		const bundle = markerBundle({ markers: [marker('m1', { x: 0.25, y: 0.25 })] })
+		const opened = await openMarkers(bundle)
+		const firstLayer = opened.layer()
+		const firstImg = opened.image()
+		expect(firstLayer).not.toBeNull()
+
+		opened.viewer.el.closeGallery()
+		await opened.viewer.el.open({
+			id: firstImg.id,
+			info: firstImg.$info,
+			settings: firstImg.$settings,
+			data: firstImg.$data,
+		})
+		await waitFor(
+			() => opened.layer() !== null && opened.layer() !== firstLayer,
+			4000,
+			'a fresh markers layer bound to the reopened image',
+		)
+		await waitFor(() => opened.markerEl('m1') !== null, 4000, 'reopened marker element')
+
+		const beforeX = opened.markerEl('m1')?.style.getPropertyValue('--x')
+		opened.image().camera.setView([0.1, 0.1, 0.4, 0.4])
+		await waitFor(
+			() => opened.markerEl('m1')?.style.getPropertyValue('--x') !== beforeX,
+			4000,
+			'marker repositioned by reopened image camera',
+		)
+		opened.viewer.destroy()
+	})
+})
+
+describe('markers — omni layers', () => {
+	it('filters markers by visibleLayers as image.state.layer changes and switches layer on imageLayer open', async () => {
+		const mLayer0 = marker('layer0', { visibleLayers: [0], imageLayer: 1 })
+		const mLayer1 = marker('layer1', { visibleLayers: [1] })
+		const mAll = marker('allLayers')
+		const opened = await openMarkers(
+			markerBundle({
+				markers: [mLayer0, mLayer1, mAll],
+				settings: {
+					omni: {
+						frames: 8,
+						startIndex: 0,
+						fieldOfView: 0,
+						verticalAngle: 0,
+						distance: 0,
+						offsetX: 0,
+						layers: [{ i18n: { en: 'Closed' } }, { i18n: { en: 'Open' } }],
+					},
+				},
+			}),
+		)
+
+		// Default layer 0: layer0 + allLayers visible, layer1 hidden
+		expect(opened.markerEl('layer0')).not.toBeNull()
+		expect(opened.markerEl('allLayers')).not.toBeNull()
+		expect(opened.markerEl('layer1')).toBeNull()
+
+		// Opening layer0 (which has imageLayer: 1) switches to layer 1
+		opened.markerEl('layer0')?.querySelector<HTMLButtonElement>('button')?.click()
+		await waitFor(() => get(opened.image().state.layer) === 1, 4000, 'image layer switched to 1')
+		await waitFor(() => opened.markerEl('layer1') !== null, 4000, 'layer1 marker visible')
+		expect(opened.markerEl('layer0')).toBeNull()
+		expect(opened.markerEl('allLayers')).not.toBeNull()
+
+		// Switching back to layer 0 (after closing the marker) restores layer0 and hides layer1
+		opened.image().state.marker.set(undefined)
+		opened.image().state.layer.set(0)
+		await waitFor(() => opened.markerEl('layer0') !== null, 4000, 'layer0 marker restored')
+		expect(opened.markerEl('layer1')).toBeNull()
+		opened.viewer.destroy()
+	})
+})
+
+describe('markers — switching', () => {
+	it('marks the layer inactive while switching without removing its markers so they can fade out', async () => {
+		const opened = await openMarkers(markerBundle({ markers: [marker('m1')] }))
+		const layer = opened.layer()
+		if (!layer) {
+			throw new Error('marker layer missing')
+		}
+
+		expect(layer.classList.contains('inactive')).toBe(false)
+		expect(opened.markerEl('m1')).not.toBeNull()
+
+		opened.viewer.el._switching.set(true)
+		expect(layer.classList.contains('inactive')).toBe(true)
+		// Unlike non-focused grid cells, switching keeps the marker elements mounted while the layer fades out.
+		expect(opened.markerEl('m1')).not.toBeNull()
+
+		opened.viewer.el._switching.set(false)
+		expect(layer.classList.contains('inactive')).toBe(false)
+
+		// Once another image becomes current, the outgoing layer stays inactive even after `_switching` clears.
+		const other = markerBundle({ markers: [marker('o1')] })
+		await opened.viewer.el.open(other.bundle)
+		expect(opened.viewer.el.$current?.id).toBe(other.id)
+		opened.viewer.el._switching.set(false)
+		expect(layer.classList.contains('inactive')).toBe(true)
+		expect(layer.querySelector(`micrio-marker[data-marker-id="${opened.mid('m1')}"]`)).not.toBeNull()
+
 		opened.viewer.destroy()
 	})
 })

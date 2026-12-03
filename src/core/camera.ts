@@ -40,6 +40,9 @@ export class Camera {
 		| ((x: number, y: number, opts?: { radius?: number; rotation?: number }) => Float64Array)
 		| undefined
 
+	/** Possible override for `#getCooDirect` for Book3D @internal */
+	_getCooDirectOverride: ((x: number, y: number, noLimit?: boolean) => Float64Array) | undefined
+
 	/** getMatrix book3d override */
 	_getMatrixOverride:
 		| ((
@@ -55,6 +58,14 @@ export class Camera {
 				width?: number,
 		  ) => Float32Array)
 		| undefined
+	/** flyToView book3d override @internal */
+	_flyToViewOverride: ((view: Models.Camera.View, opts?: Models.Camera.AnimationOptions) => Promise<void>) | undefined
+	/** flyToCoo book3d override @internal */
+	_flyToCooOverride:
+		| ((coords: Models.Camera.Coords, opts?: Models.Camera.AnimationOptions) => Promise<void>)
+		| undefined
+	/** flyToFullView book3d override @internal */
+	_flyToFullViewOverride: ((opts?: Models.Camera.AnimationOptions) => Promise<void>) | undefined
 
 	readonly #image: MicrioImage
 
@@ -157,6 +168,14 @@ export class Camera {
 	 * @internal
 	 */
 	#getCooDirect(x: number, y: number, abs = false, noLimit = false) {
+		if (this._getCooDirectOverride) {
+			if (abs) {
+				const box = this.#image.engine.micrio.getBoundingClientRect()
+				x -= box.left
+				y -= box.top
+			}
+			return this._getCooDirectOverride(x, y, noLimit)
+		}
 		const c = this.#canvas
 		if (!c) {
 			return new Float64Array(5)
@@ -240,6 +259,142 @@ export class Camera {
 	}
 
 	/**
+	 * Projects a normalized image-space area `[x, y, width, height]` to screen-space CSS pixels,
+	 * returning its axis-aligned bounding rectangle and 4 projected corner coordinates
+	 * (top-left, top-right, bottom-right, bottom-left).
+	 * Returns `undefined` when the camera is not ready or the area is obscured / behind the camera.
+	 * @param area The normalized image area `[x0, y0, width, height]`.
+	 */
+	getAreaScreenRect(
+		area: Models.Camera.View,
+	): { x: number; y: number; width: number; height: number; corners: [number, number][] } | undefined {
+		if (area.length < 4 || (!this.#canvas && !this._getXYDirectOverride)) {
+			return undefined
+		}
+		const [x0, y0, w, h] = area
+		const pts: [number, number][] = [
+			[x0, y0],
+			[x0 + w, y0],
+			[x0 + w, y0 + h],
+			[x0, y0 + h],
+		]
+		const is360 = Boolean(this.#image._is360 || this.#canvas?.is360)
+		const hasOverride = this._getXYDirectOverride !== undefined
+		const corners: [number, number][] = []
+		let minX = Infinity
+		let minY = Infinity
+		let maxX = -Infinity
+		let maxY = -Infinity
+
+		for (const [px, py] of pts) {
+			const xy = this._getXYDirect(px, py)
+			const sx = xy[0]
+			const sy = xy[1]
+			if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
+				return undefined
+			}
+			if (is360 && xy[3] >= 0) {
+				return undefined
+			}
+			if (hasOverride && sx === -1 && sy === -1) {
+				return undefined
+			}
+			corners.push([sx, sy])
+			if (sx < minX) {
+				minX = sx
+			}
+			if (sy < minY) {
+				minY = sy
+			}
+			if (sx > maxX) {
+				maxX = sx
+			}
+			if (sy > maxY) {
+				maxY = sy
+			}
+		}
+
+		return {
+			x: minX,
+			y: minY,
+			width: maxX - minX,
+			height: maxY - minY,
+			corners,
+		}
+	}
+
+	/**
+	 * Returns this image's rendered viewport `[left, top, width, height]` in CSS pixels
+	 * relative to the host `<micr-io>` element (matching the tile rect inside a grid,
+	 * or `[0, 0, offsetWidth, offsetHeight]` for a standalone canvas).
+	 */
+	getViewportRect(): [number, number, number, number] {
+		const c = this.#canvas
+		if (c) {
+			const ratio = c.main.el.ratio || 1
+			return [c.el.left / ratio, c.el.top / ratio, c.el.width / ratio, c.el.height / ratio]
+		}
+		const el = this.#image.engine.micrio
+		return [0, 0, el.offsetWidth, el.offsetHeight]
+	}
+
+	/**
+	 * Converts normalized image coordinates `[0..1]` into CSS pixel coordinates `[x, y]`
+	 * relative to the host `<micr-io>` element (adding the tile viewport offset when inside a grid).
+	 * Returns `undefined` when the camera is not ready or the point is obscured.
+	 */
+	getElementXY(x: number, y: number): [number, number] | undefined {
+		if (!this.#canvas && !this._getXYDirectOverride) {
+			return undefined
+		}
+		const xy = this._getXYDirect(x, y)
+		const sx = xy[0]
+		const sy = xy[1]
+		if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
+			return undefined
+		}
+		const is360 = Boolean(this.#image._is360 || this.#canvas?.is360)
+		if (is360 && xy[3] >= 0) {
+			return undefined
+		}
+		if (this._getXYDirectOverride !== undefined && sx === -1 && sy === -1) {
+			return undefined
+		}
+		const [vx, vy] = this.getViewportRect()
+		return [vx + sx, vy + sy]
+	}
+
+	/**
+	 * Projects a normalized image-space area `[x, y, width, height]` into CSS pixels
+	 * relative to the host `<micr-io>` element (adding the tile viewport offset when inside a grid).
+	 */
+	getElementAreaRect(
+		area: Models.Camera.View,
+	): { x: number; y: number; width: number; height: number; corners: [number, number][] } | undefined {
+		const box = this.getAreaScreenRect(area)
+		if (!box) {
+			return undefined
+		}
+		const [vx, vy] = this.getViewportRect()
+		return {
+			x: vx + box.x,
+			y: vy + box.y,
+			width: box.width,
+			height: box.height,
+			corners: box.corners.map(([cx, cy]) => [vx + cx, vy + cy]),
+		}
+	}
+
+	/**
+	 * Converts CSS pixel coordinates relative to the host `<micr-io>` element into
+	 * normalized image coordinates `[x, y, scale, ...]`, accounting for grid tile offsets.
+	 */
+	getCooFromElement(elX: number, elY: number, noLimit = false): Float64Array {
+		const [vx, vy] = this.getViewportRect()
+		return this.getCoo(elX - vx, elY - vy, false, noLimit)
+	}
+
+	/**
 	 * Sets the center of the screen to the specified image coordinates and scale instantly.
 	 * @param x The target image X coordinate (0-1).
 	 * @param y The target image Y coordinate (0-1).
@@ -300,6 +455,23 @@ export class Camera {
 			return
 		}
 		this.#canvas._setDirection(yaw, pitch ?? this.#canvas._camera360._pitch)
+		this.#image.engine.render()
+	}
+
+	/**
+	 * Updates the Y-axis sphere rotation (in radians) for 360° images,
+	 * syncing compass / true-north alignment immediately and triggering a re-render.
+	 * @param rad The target Y-axis rotation in radians.
+	 */
+	setRotationY(rad: number): void {
+		this.rotationY = rad
+		if (this.#canvas) {
+			this.#canvas._rotationY = rad
+			if (this.#canvas.is360) {
+				this.#canvas._camera360.setRotationY(rad)
+			}
+			this.#canvas.view._changed = true
+		}
 		this.#image.engine.render()
 	}
 
@@ -420,16 +592,15 @@ export class Camera {
 	 * @param opts Options for setting the area.
 	 */
 	setArea(v: Models.Camera.View, opts: { direct?: boolean; noDispatch?: boolean; noRender?: boolean } = {}): void {
-		if (!this.#canvas) {
-			return
-		}
 		this.#image.opts.area = v
 		if (this.#image.opts.isEmbed && this.#image._placed) {
-			// The parent canvas holds one engine Image per embed, so this image's own engine
-			// Image is the only correct target.
+			// The parent canvas holds one engine Image per embed (embeds do not own a #canvas),
+			// so this image's own engine Image is the direct target.
 			this.#image.engine._getEngImage(this.#image)?._setArea(v[0], v[1], v[0] + v[2], v[1] + v[3])
-		} else {
+		} else if (this.#canvas) {
 			this.#canvas._setArea(v[0], v[1], v[0] + v[2], v[1] + v[3], Boolean(opts.direct), Boolean(opts.noDispatch))
+		} else {
+			return
 		}
 		if (!opts.noRender) {
 			this.#image.engine.render()
@@ -438,7 +609,7 @@ export class Camera {
 
 	/** Sets the 3D rotation for an embedded image (used for placing embeds in 360 space). */
 	setRotation(rotX = 0, rotY = 0, rotZ = 0): void {
-		if (!this.#image.opts.isEmbed || !this.#canvas || !this.#image.engine.ready) {
+		if (!this.#image.opts.isEmbed || !this.#image.engine.ready) {
 			return
 		}
 		const engImage = this.#image.engine._getEngImage(this.#image)
@@ -529,6 +700,9 @@ export class Camera {
 			margin?: [number, number]
 		} = {},
 	): Promise<void> {
+		if (this._flyToViewOverride) {
+			return this._flyToViewOverride(view, opts)
+		}
 		return new Promise((ok, abort) => {
 			if (!this.#canvas) {
 				abort(new Error('engine not ready'))
@@ -557,13 +731,13 @@ export class Camera {
 				this.#canvas._ani._setStartView(pCV.centerX, pCV.centerY, pCV.width, pCV.height)
 			}
 			const { omni } = this.#image.$settings
-			let { omniRotation } = opts
+			let { omniRotation, omniIndex } = opts
 			if (omni?.frames) {
 				const numLayers = omni.layers?.length ?? 1
 				const npl = omni.frames / numLayers
 				if (omniRotation === undefined) {
-					if (opts.omniIndex !== undefined) {
-						omniRotation = (opts.omniIndex / npl) * 360
+					if (omniIndex !== undefined) {
+						omniRotation = (omniIndex / npl) * 360
 					} else {
 						// A viewport captured on an omni object carries the object rotation
 						// after its rect; the fifth slot is the older fallback.
@@ -578,11 +752,11 @@ export class Camera {
 						}
 					}
 				}
-				if (opts.omniIndex === undefined && omniRotation !== undefined) {
-					opts.omniIndex = Math.round((mod(omniRotation, 360) / 360) * npl)
+				if (omniIndex === undefined && omniRotation !== undefined) {
+					omniIndex = Math.round((mod(omniRotation, 360) / 360) * npl)
 				}
-				if (opts.omniIndex !== undefined) {
-					opts.omniIndex = mod(opts.omniIndex, npl)
+				if (omniIndex !== undefined) {
+					omniIndex = mod(omniIndex, npl)
 				}
 			}
 			const duration = this.#canvas.camera._flyTo(
@@ -596,7 +770,7 @@ export class Camera {
 				Boolean(opts.isJump),
 				Boolean(opts.limit),
 				Boolean(opts.limitZoom),
-				opts.omniIndex ?? -1,
+				omniIndex ?? -1,
 				getEasing(opts.timingFunction),
 				omniRotation,
 			)
@@ -615,6 +789,9 @@ export class Camera {
 	 * @returns A Promise that resolves when the animation completes.
 	 */
 	flyToFullView(opts: Models.Camera.AnimationOptions = {}): Promise<void> {
+		if (this._flyToFullViewOverride) {
+			return this._flyToFullViewOverride(opts)
+		}
 		return this.flyToCoo([0.5, 0.5, this.getMinScale()], opts)
 	}
 
@@ -637,13 +814,16 @@ export class Camera {
 	 * @returns A Promise that resolves when the animation completes.
 	 */
 	flyToCoo(coords: Models.Camera.Coords, opts: Models.Camera.AnimationOptions = {}): Promise<void> {
+		if (this._flyToCooOverride) {
+			return this._flyToCooOverride(coords, opts)
+		}
 		return new Promise((ok, abort) => {
 			if (!this.#canvas) {
 				abort(new Error('engine not ready'))
 				return
 			}
 			const fn = getEasing(opts.timingFunction)
-			opts.duration = this.#canvas.camera.setCoo(
+			const duration = this.#canvas.camera.setCoo(
 				coords[0],
 				coords[1],
 				coords[2] ?? this.getScale(),
@@ -653,7 +833,7 @@ export class Camera {
 				fn,
 			)
 			this.#image.engine.render()
-			if (opts.duration === 0) {
+			if (duration === 0) {
 				ok()
 			} else {
 				this.#setAniPromises(ok, abort)
@@ -676,13 +856,15 @@ export class Camera {
 			if (this._zoomOverride) {
 				this._zoomOverride(delta)
 			} else if (this.#canvas) {
-				const v = this.#canvas.view.arr
-				const coo = this.getXY(v[0], v[1])
-				if (x === undefined) {
-					x = coo[0]
-				}
-				if (y === undefined) {
-					y = coo[1]
+				if (x === undefined || y === undefined) {
+					const v = this.#canvas.view.arr
+					const coo = this.getXY(v[0], v[1])
+					if (x === undefined) {
+						x = coo[0]
+					}
+					if (y === undefined) {
+						y = coo[1]
+					}
 				}
 				if (this.#image.album && !this.#image.album.hooked) {
 					ok()

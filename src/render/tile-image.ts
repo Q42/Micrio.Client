@@ -70,8 +70,9 @@ const sortTileIndices = (a: number, b: number): number => b - a
 /** Represents a single image source (tiled or single) within a TileCanvas. @internal */
 export default class Image {
 	static readonly #toDraw: number[] = []
-	static #toDrawSeen: Uint8Array = new Uint8Array(0)
+	static #toDrawSeen: Uint16Array = new Uint16Array(0)
 	static #toDrawSeenBase = 0
+	static #toDrawSeenGen = 0
 
 	readonly #vec: Vec4 = new Vec4()
 	readonly #mat: Mat4 = new Mat4()
@@ -128,7 +129,6 @@ export default class Image {
 	static #sampledYs: Float64Array = new Float64Array(200)
 	static #uniqueXs: Float64Array = new Float64Array(200)
 	static #sampledLength = 0
-	static #uniqueLength = 0
 
 	readonly #canvas: TileCanvas
 
@@ -353,10 +353,13 @@ export default class Image {
 		}
 
 		const n = this._endOffset - this._startOffset
+		let gen = ++Image.#toDrawSeenGen
 		if (s.length < n) {
-			s = Image.#toDrawSeen = new Uint8Array(n)
-		} else {
-			s.fill(0, 0, n)
+			s = Image.#toDrawSeen = new Uint16Array(n)
+			gen = Image.#toDrawSeenGen = 1
+		} else if (gen > 0xffff) {
+			s.fill(0)
+			gen = Image.#toDrawSeenGen = 1
 		}
 		Image.#toDrawSeenBase = this._startOffset
 
@@ -368,11 +371,11 @@ export default class Image {
 		const lastIdx = last - this._startOffset
 		if (this._gotBase === 0 && !hybrid) {
 			d.push(last)
-			s[lastIdx] = 1
+			s[lastIdx] = gen
 			this.#canvas.main._setTileOpacity(last, true, 1)
 		} else if (this.#is360Embed) {
 			d.push(last)
-			s[lastIdx] = 1
+			s[lastIdx] = gen
 			this.#doneTotal++
 		}
 
@@ -467,7 +470,7 @@ export default class Image {
 			return
 		}
 
-		const vcx = mod1(c.view._centerX + c._camera360._offX)
+		const vcx = mod1(c.view._centerX)
 		const vx0 = mod1(vcx - vw / 2),
 			vx1 = mod1(vcx + vw / 2)
 		const ex0 = mod1(ecx - ew / 2),
@@ -528,15 +531,16 @@ export default class Image {
 	}
 
 	#setToDraw(l: Layer, x: number, y: number): void {
-		const s = Image.#toDrawSeen,
-			sb = Image.#toDrawSeenBase
+		const gen = Image.#toDrawSeenGen
+		const s = Image.#toDrawSeen
+		const sb = Image.#toDrawSeenBase
 		const i = Math.min(this._endOffset - 1, l._start + y * l._cols + x)
 		const si = i - sb
 		if (si < s.length) {
-			if (s[si]) {
+			if (s[si] === gen) {
 				return
 			}
-			s[si] = 1
+			s[si] = gen
 		}
 		Image.#toDraw.push(i)
 
@@ -568,7 +572,7 @@ export default class Image {
 			p = this.#vec
 		const cX = this.x0 + this._rWidth / 2,
 			cY = this.y0 + this._rHeight / 2
-		const center = this.#canvas._camera360._getVec3(cX - this.#canvas._camera360._offX, cY, true, 5)
+		const center = this.#canvas._camera360._getVec3(cX, cY, true, 5)
 
 		m._identity()
 		m._translate(center.x, center.y, center.z)
@@ -582,28 +586,31 @@ export default class Image {
 		const dy0 = -(r.y0 - cY) * 0.5 * s,
 			dy1 = -(r.y1 - cY) * 0.5 * s
 
-		const tv = (x: number, y: number) => {
-			p.x = 0
-			p.y = 0
-			p.z = 0
-			m._translate(x, y, 0)
-			p._transformMat4(m)
-			m._translate(-x, -y, 0)
-		}
-
-		tv(dx0, dy0)
+		p.x = dx0
+		p.y = dy0
+		p.z = 0
+		p._transformMat4(m)
 		v[0] = p.x
 		v[1] = p.y
 		v[2] = p.z
-		tv(dx0, dy1)
+		p.x = dx0
+		p.y = dy1
+		p.z = 0
+		p._transformMat4(m)
 		v[3] = p.x
 		v[4] = p.y
 		v[5] = p.z
-		tv(dx1, dy0)
+		p.x = dx1
+		p.y = dy0
+		p.z = 0
+		p._transformMat4(m)
 		v[6] = p.x
 		v[7] = p.y
 		v[8] = p.z
-		tv(dx1, dy1)
+		p.x = dx1
+		p.y = dy1
+		p.z = 0
+		p._transformMat4(m)
 		v[12] = p.x
 		v[13] = p.y
 		v[14] = p.z
@@ -675,30 +682,23 @@ export default class Image {
 			xs[i] = mod1(xs[i] - offX)
 		}
 
-		Image.#uniqueLength = 0
-		for (let i = 0; i < n; i++) {
-			const val = xs[i]
-			let exists = false
-			for (let j = 0; j < Image.#uniqueLength; j++) {
-				if (Math.abs(ux[j] - val) < eps) {
-					exists = true
-					break
-				}
-			}
-			if (!exists) {
-				ux[Image.#uniqueLength++] = val
-			}
-		}
-
-		const m = Image.#uniqueLength
-		for (let i = 1; i < m; i++) {
-			const key = ux[i]
+		// Insertion-sort sampled Xs first, then dedup in a single O(n) pass.
+		for (let i = 1; i < n; i++) {
+			const key = xs[i]
 			let j = i - 1
-			while (j >= 0 && ux[j] > key) {
-				ux[j + 1] = ux[j]
+			while (j >= 0 && xs[j] > key) {
+				xs[j + 1] = xs[j]
 				j--
 			}
-			ux[j + 1] = key
+			xs[j + 1] = key
+		}
+
+		let m = 0
+		for (let i = 0; i < n; i++) {
+			const val = xs[i]
+			if (m === 0 || val - ux[m - 1] >= eps) {
+				ux[m++] = val
+			}
 		}
 
 		let a0 = 0,

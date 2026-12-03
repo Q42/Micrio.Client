@@ -13,6 +13,16 @@ const Z_TIER_SOURCE = 3000
 const Z_TIER_INCOMING = 2000
 const Z_TIER_REST = 1000
 
+const blurTimers = new WeakMap<HTMLElement, ReturnType<typeof globalThis.setTimeout>>()
+
+function clearBlurTimer(el: HTMLElement): void {
+	const t = blurTimers.get(el)
+	if (t !== undefined) {
+		clearTimeout(t)
+		blurTimers.delete(el)
+	}
+}
+
 /**
  * Resolves once every given image has drawn its base tile after this call, or
  * after `timeout` ms. Used to hold an `in-from-id` transition until its
@@ -59,6 +69,7 @@ export function setupBehindTransition(
 	grid: Grid,
 	images: Models.Grid.GridImage[],
 	opts: {
+		cover?: boolean
 		coverLimit?: boolean
 		forceAni?: boolean
 		forceAreaAni?: boolean
@@ -89,7 +100,9 @@ export function setupBehindTransition(
 		}
 	}
 	for (const e of images) {
-		e.view = [0, 0, 1, 1]
+		if (!e.view && !(e.cover ?? opts.cover)) {
+			e.view = [0, 0, 1, 1]
+		}
 	}
 	return tiers
 }
@@ -268,16 +281,21 @@ export async function transition(
 	if (blur && !Number.isNaN(blur) && blur > 0) {
 		duration = duration ?? grid._nextCrossFadeDuration ?? grid._aniDurationIn
 		const blurSpeed = duration / 2
-		const { style } = grid.micrio.canvas.element
+		const canvasEl = grid.micrio.canvas.element
+		const { style } = canvasEl
+		clearBlurTimer(canvasEl)
 		style.transition = `filter ${blurSpeed}s ease`
 		style.filter = `blur(${blur}px)`
-		setTimeout(() => {
+		const t1 = globalThis.setTimeout(() => {
 			style.filter = ''
-			setTimeout(() => {
+			const t2 = globalThis.setTimeout(() => {
+				blurTimers.delete(canvasEl)
 				style.transform = ''
 				style.transition = ''
 			}, blurSpeed * 1000)
+			blurTimers.set(canvasEl, t2)
 		}, blurSpeed * 1000)
+		blurTimers.set(canvasEl, t1)
 	}
 
 	if (trans.startsWith('swipe')) {

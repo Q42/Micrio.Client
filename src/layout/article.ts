@@ -9,9 +9,6 @@ import './article.css'
 
 /** Custom element displaying an article with HTML content */
 class MicrioArticle extends MicrioElement<ArticleProps> {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-article'
-
 	/** @internal */
 	protected _render() {
 		if (this._props.html) {
@@ -20,4 +17,4 @@ class MicrioArticle extends MicrioElement<ArticleProps> {
 	}
 }
 
-customElements.define(MicrioArticle.tag, MicrioArticle)
+customElements.define('micrio-article', MicrioArticle)

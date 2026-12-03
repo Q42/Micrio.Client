@@ -1,6 +1,5 @@
-import type { ElementOptions } from '$utils/dom'
 import { createElement, IFRAME_ALLOW } from '$utils/dom'
-import { MicrioElement } from '$core/component'
+import { MicrioElement, createComponent } from '$core/component'
 import type { Models } from '$types/models'
 import type { MicrioImage } from '$core/image'
 import type { Readable } from '$core/store'
@@ -19,20 +18,6 @@ import './media-controls'
 const YOUTUBE_RE =
 	/((?:https?:)?\/\/)?((?:www|m)\.)?((?:youtube\.com|youtu.be|youtube-nocookie\.com))(\/(?:[\w-]+\?v=|embed\/|v\/)?)([\w-]+)(\S+)?/
 const VIMEO_RE = /vimeo\.com/
-
-/** True for a registered Micrio custom element; keeps the narrowed type non-generic. */
-function isMicrioElement(el: unknown): el is MicrioElement {
-	return el instanceof MicrioElement
-}
-
-/** Creates a `<micrio-*>` custom element and narrows it to its registered class. */
-function createComponent(tag: string, options: ElementOptions): MicrioElement {
-	const el = createElement(tag, options)
-	if (!isMicrioElement(el)) {
-		throw new Error(`<${tag}> is not a registered Micrio element`)
-	}
-	return el
-}
 
 /** True when `value` is a store (the `volume` injection provides a number store). */
 function isNumberStore(value: unknown): value is Readable<number> {
@@ -110,13 +95,13 @@ import './media.css'
 
 /** Custom element that renders and manages audio/video media, supporting YouTube, Vimeo, Cloudflare HLS, native HTML5, and video tours with integrated controls and subtitles. */
 class MicrioMedia extends MicrioElement<MediaProps> {
-	/* @internal */
-	static tag = 'micrio-media'
-
 	#mediaEl: HTMLVideoElement | HTMLAudioElement | undefined
 	#tourInstance: VideoTourInstance | undefined
 	#frame: HTMLIFrameElement | undefined
 	#hlsSrc: string | undefined
+	#controlsEl: MicrioElement | undefined
+	#inSerialTour: boolean | undefined
+	#lastTimeStr = ''
 	#adapter: MediaPlayerAdapter | undefined
 	#adapterTick: ReturnType<typeof setInterval> | undefined
 	#machine: Machine<MediaState, MediaEvent> | undefined
@@ -134,6 +119,13 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 		return this.#machine?.$state.duration ?? 0
 	}
 
+	/** Per-render cleanup callbacks flushed by `#resetPlayer()` so re-renders never leak listeners or intervals. */
+	#playerCleanups: (() => void)[] = []
+
+	#addPlayerCleanup(fn: () => void): void {
+		this.#playerCleanups.push(fn)
+	}
+
 	/**
 	 * Tears down every player binding from a previous render.
 	 *
@@ -142,6 +134,10 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	 * previous source. Called before a re-render and from teardown.
 	 */
 	#resetPlayer(): void {
+		for (const fn of this.#playerCleanups) {
+			fn()
+		}
+		this.#playerCleanups.length = 0
 		this.#machine?.dispose()
 		this.#machine = undefined
 		this.#tourInstance?.destroy()
@@ -157,6 +153,8 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 		this.#mediaEl = undefined
 		this.#frame = undefined
 		this.#hlsSrc = undefined
+		this.#controlsEl = undefined
+		this.#lastTimeStr = ''
 		this.#subEl?.remove()
 		this.#subEl = undefined
 	}
@@ -214,24 +212,15 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	}
 
 	#createYoutubeIframe(src: string, p: MediaProps, figure: HTMLElement) {
-		const match = src.match(YOUTUBE_RE)
-		const videoId = match?.[5]
+		const videoId = src.match(YOUTUBE_RE)?.[5]
 		if (!videoId) {
 			return
 		}
-		const iframe = createElement('iframe', {
-			props: {
-				src: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${p.autoplay ? 1 : 0}&playsinline=1&enablejsapi=1`,
-				width: String(p.width ?? 400),
-				height: String(p.height ?? 240),
-			},
-			attrs: {
-				allow: IFRAME_ALLOW,
-				allowfullscreen: '',
-			},
-			parent: figure,
-		})
-		this.#frame = iframe
+		this.#createIframe(
+			`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${p.autoplay ? 1 : 0}&playsinline=1&enablejsapi=1`,
+			p,
+			figure,
+		)
 	}
 
 	#createVimeoIframe(src: string, p: MediaProps, figure: HTMLElement) {
@@ -242,33 +231,23 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 		const vimeoId = idMatch[1]
 		const tokenPart = src.slice(src.indexOf(vimeoId) + vimeoId.length + 1)
 		// An unlisted video carries its token as `?h=<hash>`, and the slice above starts right after
-		// the `?` — so the query form has to be read as a query. Reading it as a path token put
-		// `h=h=<hash>` in the embed URL, which Vimeo rejects (and that is exactly the unlisted case
-		// the token is for).
+		// the `?` — so the query form has to be read as a query.
 		const vimeoToken = src.match(/[?&]h=([^&#]+)/)?.[1] ?? (tokenPart.replace(/\?.*$/, '') || undefined)
-		const embedSrc = `https://player.vimeo.com/video/${vimeoId}?${vimeoToken ? `h=${vimeoToken}&` : ''}title=0&portrait=0&sidedock=0&byline=0&controls=0`
-		const iframe = createElement('iframe', {
-			props: {
-				src: embedSrc,
-				width: String(p.width ?? 400),
-				height: String(p.height ?? 240),
-			},
-			attrs: {
-				allow: IFRAME_ALLOW,
-				allowfullscreen: '',
-			},
-			parent: figure,
-		})
-		this.#frame = iframe
+		this.#createIframe(
+			`https://player.vimeo.com/video/${vimeoId}?${vimeoToken ? `h=${vimeoToken}&` : ''}title=0&portrait=0&sidedock=0&byline=0&controls=0`,
+			p,
+			figure,
+		)
 	}
 
 	#createCloudflareVideo(src: string, p: MediaProps, figure: HTMLElement) {
 		const cfId = src.slice(8)
 		const hlsSrc = cloudflareStreamUrl(cfId)
+		const useMse = mediaSourceSupported()
 		const video = createElement('video', {
 			attrs: { title: p.title ?? '' },
 			props: {
-				src: hlsSrc,
+				...(useMse ? {} : { src: hlsSrc }),
 				width: p.width ?? 400,
 				height: p.height ?? 240,
 				controls: false,
@@ -328,10 +307,6 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			const audio = createAudioElement()
 			this.#mediaEl = audio
 			this.#wireEvents(audio)
-			this._addCleanup(() => {
-				audio.remove()
-				this.#mediaEl = undefined
-			})
 		}
 		const audio = this.#mediaEl
 		audio.src = src
@@ -380,7 +355,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				figure.style.setProperty('--micrio-background', 'transparent')
 			}
 			this.append(figure)
-			createComponent('micrio-media-controls', {
+			this.#controlsEl = createComponent('micrio-media-controls', {
 				setProps: {
 					paused: true,
 					ended: false,
@@ -439,13 +414,11 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				}
 			},
 		})
-		this._watch(this.#machine, () => {
-			this.#applyMediaState()
-		})
-		this._addCleanup(() => {
-			this.#machine?.dispose()
-			this.#machine = undefined
-		})
+		this.#addPlayerCleanup(
+			this.#machine.subscribe(() => {
+				this.#applyMediaState()
+			}),
+		)
 		this.replaceChildren()
 
 		const figure = createElement('figure', {
@@ -479,116 +452,69 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 		this.append(figure)
 
 		// Initialize player adapters
-		if (this.#frame) {
-			const pWidth = p.width ?? 400
-			const pHeight = p.height ?? 240
-			if (isYoutube) {
-				const adapter = new YouTubePlayerAdapter(
-					this.#frame,
-					{ width: pWidth, height: pHeight },
-					{
-						onPlay: () => {
-							this.#tourInstance?.play()
-							this.#machine?.send({ type: 'play' })
-						},
-						onPause: () => {
-							this.#tourInstance?.pause()
-							this.#machine?.send({ type: 'pause' })
-						},
-						onEnded: () => {
-							this.#tourInstance?.pause()
-							this.#machine?.send({ type: 'ended' })
-						},
+		if (this.#frame && (isYoutube || isVimeo)) {
+			const config = { width: p.width ?? 400, height: p.height ?? 240 }
+			const commonCallbacks = {
+				onPlay: () => {
+					this.#tourInstance?.play()
+					this.#machine?.send({ type: 'play' })
+				},
+				onPause: () => {
+					this.#tourInstance?.pause()
+					this.#machine?.send({ type: 'pause' })
+				},
+				onEnded: () => {
+					this.#tourInstance?.pause()
+					this.#machine?.send({ type: 'ended' })
+				},
+				// Both iframe adapters resolve `play()` even when autoplay is blocked, reporting the
+				// block through `onBlocked` instead.
+				onBlocked: () => {
+					this.#blocked()
+				},
+				onError: (error: Error) => {
+					this.#fail('the player reported an error', error)
+				},
+			}
+			const adapter = isYoutube
+				? new YouTubePlayerAdapter(this.#frame, config, {
+						...commonCallbacks,
 						onSeeking: () => {
 							this.#machine?.send({ type: 'seeking' })
 						},
 						onSeeked: () => {
 							this.#machine?.send({ type: 'seeked' })
 						},
-						// See the Vimeo branch: the adapter's `play()` always resolves, so its
-						// autoplay block never reaches the `.catch(() => #blocked())` around it.
-						onBlocked: () => {
-							this.#blocked()
-						},
-						onError: (error) => {
-							this.#fail('the player reported an error', error)
-						},
-					},
-				)
-				this.#adapter = adapter
-				adapter
-					.initialize()
-					.then(() => {
-						if (p.autoplay) {
-							void adapter.play().catch(() => {
-								this.#blocked()
-							})
-						}
 					})
-					.catch((error: unknown) => {
-						this.#fail('the player could not be initialised', error)
-					})
-			} else if (isVimeo) {
-				const adapter = new VimeoPlayerAdapter(
-					this.#frame,
-					{ width: pWidth, height: pHeight },
-					{
-						onPlay: () => {
-							this.#tourInstance?.play()
-							this.#machine?.send({ type: 'play' })
-						},
-						onPause: () => {
-							this.#tourInstance?.pause()
-							this.#machine?.send({ type: 'pause' })
-						},
-						onEnded: () => {
-							this.#tourInstance?.pause()
-							this.#machine?.send({ type: 'ended' })
-						},
+				: new VimeoPlayerAdapter(this.#frame, config, {
+						...commonCallbacks,
 						onTimeUpdate: (t) => {
 							this.#machine?.send({ type: 'time', currentTime: t })
 						},
 						onDurationChange: (d) => {
 							this.#machine?.send({ type: 'time', duration: d })
 						},
-						// Without these the adapter's own autoplay block and post-init errors are
-						// swallowed: its `play()` always resolves, so the `.catch(() => #blocked())`
-						// around it can never fire.
-						onBlocked: () => {
+					})
+			this.#adapter = adapter
+			adapter
+				.initialize()
+				.then(() => {
+					if (p.autoplay) {
+						void adapter.play().catch(() => {
 							this.#blocked()
-						},
-						onError: (error) => {
-							this.#fail('the player reported an error', error)
-						},
-					},
-				)
-				this.#adapter = adapter
-				adapter
-					.initialize()
-					.then(() => {
-						if (p.autoplay) {
-							void adapter.play().catch(() => {
-								this.#blocked()
-							})
-						}
-					})
-					.catch((error: unknown) => {
-						this.#fail('the player could not be initialised', error)
-					})
-			}
+						})
+					}
+				})
+				.catch((error: unknown) => {
+					this.#fail('the player could not be initialised', error)
+				})
 		}
 
-		// Initialize HLS adapter for Cloudflare video
+		// Initialize HLS adapter for Cloudflare video (native error/ended listeners are already wired on `#mediaEl`)
 		if (isCloudflare && this.#hlsSrc && this.#mediaEl instanceof HTMLVideoElement && mediaSourceSupported()) {
 			const adapter = new HLSPlayerAdapter(this.#mediaEl, this.#hlsSrc, {
 				onReady: () => {
 					this.#updateControls()
-				},
-				onError: (error) => {
-					this.#fail('the stream could not be loaded', error)
-				},
-				onEnded: () => {
-					this.#machine?.send({ type: 'ended' })
 				},
 			})
 			this.#adapter = adapter
@@ -602,14 +528,13 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			this.#tourInstance = new VideoTourInstance(p.image, p.tour)
 
 			if (this.#mediaEl) {
-				// Captured, not read back from `#mediaEl` at teardown time: `#createAudioElement`'s
-				// own cleanup clears that field, which left this listener attached.
+				// Captured, not read back from `#mediaEl` at teardown time.
 				const el = this.#mediaEl
 				const onPlay = () => {
 					this.#tourInstance?.play()
 				}
 				el.addEventListener('play', onPlay)
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					el.removeEventListener('play', onPlay)
 				})
 			}
@@ -629,7 +554,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 						this.#machine?.send({ type: 'ended' })
 					}
 				}, 250)
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					clearInterval(ival)
 				})
 				if (p.autoplay) {
@@ -640,7 +565,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				const el = this.#mediaEl
 				const onEnded = () => this.#tourInstance?.pause()
 				el?.addEventListener('ended', onEnded)
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					el?.removeEventListener('ended', onEnded)
 				})
 				if (el && !el.paused) {
@@ -735,7 +660,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				}
 			}
 
-			createComponent('micrio-media-controls', {
+			this.#controlsEl = createComponent('micrio-media-controls', {
 				setProps: {
 					paused: true,
 					ended: false,
@@ -798,7 +723,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 				el.addEventListener('seeking', onUpdate)
 				el.addEventListener('seeked', onUpdate)
 
-				this._addCleanup(() => {
+				this.#addPlayerCleanup(() => {
 					el.removeEventListener('timeupdate', onTimeUpdate)
 					el.removeEventListener('loadedmetadata', onUpdate)
 					el.removeEventListener('play', onUpdate)
@@ -816,7 +741,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#wireEvents(el: HTMLVideoElement | HTMLAudioElement) {
 		const volumeStore = this._inject('volume')
 		if (isNumberStore(volumeStore)) {
-			this._addCleanup(
+			this.#addPlayerCleanup(
 				volumeStore.subscribe((v: number) => {
 					el.volume = v
 				}),
@@ -829,7 +754,7 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 			this.#fail(describeMediaError(el.error), el.error)
 		}
 		el.addEventListener('error', onError)
-		this._addCleanup(() => {
+		this.#addPlayerCleanup(() => {
 			el.removeEventListener('error', onError)
 		})
 	}
@@ -872,10 +797,17 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#setTimeVar(): void {
 		// A serial tour owns the timeline: its step media is given the cumulative tour
 		// time, and this step-local value would shadow it on the shared control bar.
-		if (this.closest('micrio-serial-tour')) {
+		if (this.#inSerialTour === undefined) {
+			this.#inSerialTour = Boolean(this.closest('micrio-serial-tour'))
+		}
+		if (this.#inSerialTour) {
 			return
 		}
-		this.style.setProperty('--time', `'${parseTime(this.#currentTime)}'`)
+		const formatted = parseTime(this.#currentTime)
+		if (formatted !== this.#lastTimeStr) {
+			this.#lastTimeStr = formatted
+			this.style.setProperty('--time', `'${formatted}'`)
+		}
 	}
 
 	/**
@@ -899,8 +831,8 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	#updateControls() {
 		this.#setTimeVar()
 		const state = this.#machine?.$state
-		const controlsEl = this.querySelector('micrio-media-controls')
-		if (state && controlsEl instanceof MicrioElement) {
+		const controlsEl = this.#controlsEl
+		if (state && controlsEl) {
 			const playing = state.phase === 'playing' || state.phase === 'seeking'
 			controlsEl._setProps({
 				currentTime: state.currentTime,
@@ -924,4 +856,4 @@ class MicrioMedia extends MicrioElement<MediaProps> {
 	}
 }
 
-customElements.define(MicrioMedia.tag, MicrioMedia)
+customElements.define('micrio-media', MicrioMedia)

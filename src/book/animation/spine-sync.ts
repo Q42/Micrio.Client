@@ -1,3 +1,4 @@
+/** @internal */
 export function computeWeightFactor(progress: Float32Array, pageCount: number): number {
 	let sum = 0
 	for (const value of progress) {
@@ -6,6 +7,7 @@ export function computeWeightFactor(progress: Float32Array, pageCount: number): 
 	return pageCount > 0 ? sum / pageCount : 0
 }
 
+/** @internal */
 export function computePageSpineY(
 	pageIndex: number,
 	progress: number,
@@ -21,6 +23,7 @@ export function computePageSpineY(
 	return (1 - progress) * (rf + rightBase) + progress * (lf + leftBase)
 }
 
+/** @internal */
 export function computeAllPageFloors(
 	progress: Float32Array,
 	weightFactor: number,
@@ -35,6 +38,7 @@ export function computeAllPageFloors(
 	return floors
 }
 
+/** @internal */
 export function applySpineDelta(positions: Float32Array, delta: number): void {
 	if (Math.abs(delta) <= 1e-6) {
 		return

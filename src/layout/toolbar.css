@@ -55,7 +55,7 @@ micrio-toolbar > menu {
 		background: rgba(128, 128, 128, 0.3);
 		margin: -8px auto 12px;
 	}
-	.backdrop {
+	micrio-toolbar > .backdrop {
 		position: fixed;
 		inset: 0;
 		background: rgba(0, 0, 0, 0.4);

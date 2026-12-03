@@ -1,4 +1,4 @@
-import { PaperMesh } from './geometry/paper-mesh'
+import { PaperMesh, VERTEX_COUNT } from './geometry/paper-mesh'
 import { CoverMesh } from './geometry/cover-mesh'
 import { PaperRenderer } from './rendering/renderer'
 import { InputHandler } from './input/input'
@@ -9,8 +9,7 @@ import { Frame } from '$core/frame'
 import { createMachine, type Machine } from '$core/machine'
 import { gotoInitial, reduceGoto, type GotoEvent, type GotoState } from './goto-state'
 import { PageFlipAnimator } from './animation/page-flip'
-import type { SolverSettings } from './physics/solver-sync'
-import { isSolverReady, initSolver, dispatchSolve } from './physics/solver-sync'
+import { BookSolver, type SolverSettings } from './physics/solver-sync'
 import {
 	PAGE_THICKNESS,
 	PAGE_WIDTH,
@@ -29,6 +28,7 @@ import {
 	USE_INDIVIDUAL_ASPECTS,
 	VIEWPORT_MARGIN_PCT,
 	DEFAULT_CAMERA_PHI,
+	IIIF_BASE_URL,
 	HARD_COVER,
 	TILT_SHIFT_ENABLED,
 	SEE_THROUGH_MARGINS,
@@ -46,14 +46,14 @@ import type { Models } from '$types/models'
 import { rayIntersectMeshes } from './geometry/raycast'
 import {
 	uvToWorldPosition,
-	sampleMeshPosition,
+	computeVisibleUvBounds,
 	projectWorldToScreen,
 	type UvWorldResult,
 	type TexRegion,
 } from './geometry/uv-project'
 import { computeWeightFactor, computePageSpineY, applySpineDelta } from './animation/spine-sync'
 import { computePageLayout, computeTexRegion } from './core/layout'
-import { getPreset, getPresets } from './rendering/lighting'
+import { getPreset } from './rendering/lighting'
 import { archive } from '$utils/archive'
 import type { MicrioImage } from '$core/image'
 import type { TextureBitmap } from '$render/textures'
@@ -72,17 +72,7 @@ interface TextureContext {
 	result: UvWorldResult
 }
 
-/** Column-major 4x4 multiply: `o = a · b`. */
-function mul4(a: Float32Array, b: Float32Array): Float32Array {
-	const o = new Float32Array(16)
-	for (let c = 0; c < 4; c++) {
-		for (let r = 0; r < 4; r++) {
-			o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]
-		}
-	}
-	return o
-}
-
+/** @internal */
 export interface DrawnImage {
 	/** The micrio image id. */
 	id: string
@@ -94,6 +84,7 @@ export interface DrawnImage {
 	bounds: [number, number, number, number]
 }
 
+/** @internal */
 export interface BookViewerOptions {
 	/** The WebGL2 canvas to render into. Must be present in the document and sized by its host. */
 	_canvas: HTMLCanvasElement
@@ -101,6 +92,8 @@ export interface BookViewerOptions {
 	_images: Models.ImageInfo.ImageInfo[]
 	/** Called whenever the current reading position changes. */
 	_onPageChange?: (pageIdx: number) => void
+	/** Called whenever a 3D page flip animation begins. */
+	_onPageFlipStart?: (ev: Models.Book3D.PageFlipEvent) => void
 	/** Called whenever the camera moves (rotate/zoom/pan, including smoothing). */
 	_onViewChange?: (images: DrawnImage[]) => void
 	/** Called after every frame that is drawn to the canvas, with the micrioIds of the images visible in the current spread (plus any page mid-flip), each with a rough `[u, v, w, h]` rectangle (in texture UV space 0..1) of the part visible in the viewport. */
@@ -120,8 +113,8 @@ export interface BookViewerOptions {
 	_iiifBaseUrl?: string
 }
 
+/** @internal */
 export class BookViewer {
-	static _getPresets = getPresets
 	readonly _ready: Promise<void>
 
 	#hardCover: boolean
@@ -132,9 +125,17 @@ export class BookViewer {
 	#lightingPreset!: string
 	/** When false, the 90° rotate-view feature is disabled and its UI is hidden. */
 	#allowRotation: boolean
+	/** Base URL for IIIF texture fetching (both hi-res streaming and fallback thumbnails). */
+	#iiifBaseUrl: string
+	/** Waiters for an in-flight `flyToFullView()` zoom-out animation. */
+	#zoomOutWaiters: { resolve: () => void; timeout: ReturnType<typeof setTimeout> }[] = []
 
+	/** Number of physical page meshes (`ceil(images.length / 2)`). */
 	#pageCount = 0
+	/** Number of navigable spreads (`pageIdxes.length`: includes the closed back cover for even image counts). */
+	#spreadCount = 0
 	#pageAspects: Float32Array = new Float32Array(0)
+	#progressScratch: Float32Array = new Float32Array(0)
 
 	/** When true, textures are rendered at their native aspect ratio within each page. */
 	#useIndividualAspects = false
@@ -143,6 +144,7 @@ export class BookViewer {
 	#backRegions: Float32Array = new Float32Array(0)
 
 	#images: Models.ImageInfo.ImageInfo[] = []
+	#imageIndexById = new Map<string, number>()
 
 	/** True once the input/window listeners are attached, so `_stop` only detaches what exists. */
 	#listenersReady = false
@@ -157,9 +159,12 @@ export class BookViewer {
 	#camera!: OrbitCamera
 	#flipAnimator!: PageFlipAnimator
 	#iiifManager: IIIFTextureManager | null = null
+	#solver = new BookSolver()
+	#initFrameTimer: ReturnType<typeof globalThis.setTimeout> | undefined
 
 	#canvas: HTMLCanvasElement
 	#onPageChange?: (pageIdx: number) => void
+	#onPageFlipStart?: (ev: Models.Book3D.PageFlipEvent) => void
 	#onViewChange?: (images: DrawnImage[]) => void
 	#onDraw?: (images: DrawnImage[]) => void
 
@@ -212,11 +217,13 @@ export class BookViewer {
 	constructor(options: BookViewerOptions) {
 		this.#canvas = options._canvas
 		this.#onPageChange = options._onPageChange
+		this.#onPageFlipStart = options._onPageFlipStart
 		this.#onViewChange = options._onViewChange
 		this.#onDraw = options._onDraw
 		this.#hardCover = options._hardCover ?? HARD_COVER
 		this.#seeThroughMargins = options._seeThroughMargins ?? SEE_THROUGH_MARGINS
 		this.#allowRotation = options._allowRotation ?? true
+		this.#iiifBaseUrl = options._iiifBaseUrl ?? IIIF_BASE_URL
 
 		this._ready = this.#init(options)
 	}
@@ -246,12 +253,12 @@ export class BookViewer {
 			return
 		}
 		this.#flipAnimator._cancelDrag(idx, this.#meshes[idx])
-		this.#selectedPage = this.#currentPage
+		this.#selectedPage = Math.min(this.#currentPage, this.#pageCount - 1)
 	}
 
-	goto(pageIdx: number): Promise<void> {
+	goto(pageIdx: number, opts?: Models.Book3D.FlipOptions): Promise<void> {
 		this.#cancelDrag()
-		const idx = Math.max(0, Math.min(this.#pageCount - 1, pageIdx))
+		const idx = Math.max(0, Math.min(this.#spreadCount - 1, pageIdx))
 		if (idx === this.#currentPage) {
 			return Promise.resolve()
 		}
@@ -263,8 +270,16 @@ export class BookViewer {
 			Frame.cancel(this.#gotoStep)
 			this.#gotoStep = undefined
 		}
-		this.#gotoMachine.send({ type: 'goto', target: idx, current: this.#currentPage, pageCount: this.#pageCount })
+		this.#gotoMachine.send({ type: 'goto', target: idx, current: this.#currentPage, pageCount: this.#spreadCount })
 		const { runId } = this.#gotoMachine.$state
+
+		const flipSpeed = opts?.flipSpeed ?? this.#flipAnimator?._flipSpeed ?? 0.6
+		const estTimeoutMs = Math.max(
+			3000,
+			Math.round(
+				(1500 / Math.max(0.15, flipSpeed)) * Math.max(1, Math.min(5, Math.abs(idx - this.#currentPage))) + 1500,
+			),
+		)
 
 		const done = new Promise<void>((resolve) => {
 			const waiter = {
@@ -276,7 +291,7 @@ export class BookViewer {
 						this.#gotoWaiters.splice(index, 1)
 					}
 					resolve()
-				}, 3000),
+				}, estTimeoutMs),
 			}
 			// Fallback so a pending goto never hangs (e.g. before the viewer is ready, or a
 			// backgrounded tab).
@@ -309,11 +324,11 @@ export class BookViewer {
 			const count = (first && !fresh) || remaining <= GOTO_STACK_TAIL_PAGES ? 1 : Math.min(remaining, pagesPerStep)
 			for (let i = 0; i < count; i++) {
 				// Each page draws its own grab row, so the group never turns as one rigid sheet.
-				const grabRow = GRAB_ROW + (Math.random() * 2 - 1) * maxOff
+				const grabRow = opts?.grabRow ?? GRAB_ROW + (Math.random() * 2 - 1) * maxOff
 				if (direction > 0) {
-					this._nextPage(grabRow)
+					this._nextPage(grabRow, opts)
 				} else {
-					this._prevPage(grabRow)
+					this._prevPage(grabRow, opts)
 				}
 			}
 			first = false
@@ -330,6 +345,342 @@ export class BookViewer {
 	zoom(delta: number): void {
 		this.#camera._zoom(delta)
 		this.#requestFrame()
+	}
+
+	/**
+	 * Computes the flat resting world-space position of `(u, v)` on `imageId` as it lies on its open spread
+	 * (works even before that page has finished flipping, enabling continuous multi-spread camera splines).
+	 */
+	#resolveRestingPagePoint(imageId: string, u: number, v: number): Vec3 | null {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const { pageIndex, side } = loc
+		const mesh = this.#meshes[pageIndex]
+		const reg = this.#textureRegion(pageIndex, side)
+		const gu = reg ? reg.uMin + u * reg.fU : u
+		const gv = reg ? reg.vMin + v * reg.fV : v
+		// Front (side 0) lies flat on the right (+X); back (side 1) flips 180° around the spine onto the left (-X).
+		const wx = side === 0 ? gu * mesh._paperWidth : -(1 - gu) * mesh._paperWidth
+		const wz = (gv - 0.5) * mesh._paperHeight
+		return new Vec3(wx, 0, wz)
+	}
+
+	/**
+	 * Resolves the exact viewport-clamped resting 3D camera pose for a normalized rect `view` on `imageId`
+	 * without moving the camera. Uses live mesh geometry if the page is currently settled flat on screen,
+	 * and resting spread geometry otherwise so upcoming spreads can be planned seamlessly ahead of page flips.
+	 */
+	resolveViewPose(
+		imageId: string,
+		view: Models.Camera.View,
+		opts?: Omit<Models.Book3D.CameraFlyOptions, 'duration'>,
+	): Models.Book3D.CameraPose | null {
+		if (this.#stopped || this.#camera === undefined || this.#renderer === undefined || view.length < 4) {
+			return null
+		}
+		const x0 = Math.max(0, Math.min(1, view[0]))
+		const y0 = Math.max(0, Math.min(1, view[1]))
+		const x1 = Math.max(x0 + 0.01, Math.min(1, view[0] + view[2]))
+		const y1 = Math.max(y0 + 0.01, Math.min(1, view[1] + view[3]))
+		const cu = (x0 + x1) / 2
+		const cv = (y0 + y1) / 2
+
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const progress = this.#flipAnimator === undefined ? 0 : this.#flipAnimator._getPageProgress(loc.pageIndex)
+		const isSettled = loc.side === 0 ? progress < 0.02 : progress > 0.98
+		const isVisibleSpread =
+			loc.side === 0 ? loc.pageIndex === this.#currentPage : loc.pageIndex === this.#currentPage - 1
+
+		let center: Vec3 | null = null
+		let corners: Vec3[] | null = null
+		if (isSettled && isVisibleSpread) {
+			const centerCtx = this.#resolveTextureContext(imageId, cu, cv)
+			const tlCtx = this.#resolveTextureContext(imageId, x0, y0)
+			const trCtx = this.#resolveTextureContext(imageId, x1, y0)
+			const blCtx = this.#resolveTextureContext(imageId, x0, y1)
+			const brCtx = this.#resolveTextureContext(imageId, x1, y1)
+			if (centerCtx && tlCtx && trCtx && blCtx && brCtx) {
+				center = centerCtx.result._point
+				corners = [tlCtx.result._point, trCtx.result._point, blCtx.result._point, brCtx.result._point]
+			}
+		}
+		if (!center || !corners) {
+			const c = this.#resolveRestingPagePoint(imageId, cu, cv)
+			const tl = this.#resolveRestingPagePoint(imageId, x0, y0)
+			const tr = this.#resolveRestingPagePoint(imageId, x1, y0)
+			const bl = this.#resolveRestingPagePoint(imageId, x0, y1)
+			const br = this.#resolveRestingPagePoint(imageId, x1, y1)
+			if (!c || !tl || !tr || !bl || !br) {
+				return null
+			}
+			center = c
+			corners = [tl, tr, bl, br]
+		}
+
+		// Measure viewport extents along the camera's target horizontal (right) and vertical (upXZ) axes
+		// so framing stays accurate even when the book is rotated or orbited.
+		const theta = opts?.theta ?? this.#camera._theta
+		const rx = Math.cos(theta)
+		const rz = -Math.sin(theta)
+		const ux = -Math.sin(theta)
+		const uz = -Math.cos(theta)
+		let minR = Infinity
+		let maxR = -Infinity
+		let minU = Infinity
+		let maxU = -Infinity
+		for (const p of corners) {
+			const dx = p._x - center._x
+			const dz = p._z - center._z
+			const projR = dx * rx + dz * rz
+			const projU = dx * ux + dz * uz
+			if (projR < minR) {
+				minR = projR
+			}
+			if (projR > maxR) {
+				maxR = projR
+			}
+			if (projU < minU) {
+				minU = projU
+			}
+			if (projU > maxU) {
+				maxU = projU
+			}
+		}
+
+		const boxW = Math.max(0.05, maxR - minR)
+		const boxH = Math.max(0.05, maxU - minU)
+		const canvasSize = this.#renderer._getCanvasSize()
+		const aspect = canvasSize.width / Math.max(1, canvasSize.height)
+		const halfTan = Math.tan(this.#camera._fov / 2)
+		const padding = opts?.padding !== undefined && opts.padding > 0 ? opts.padding : 1.06
+		const rW = (boxW * padding) / (2 * halfTan * Math.max(0.1, aspect))
+		const rH = (boxH * padding) / (2 * halfTan)
+		const radius = Math.max(this.#camera._minRadius, Math.min(this.#camera._maxRadius, Math.max(rW, rH)))
+
+		const range = Math.max(1e-4, this.#camera._maxRadius - this.#camera._minRadius)
+		const zoomRatio = Math.max(0, Math.min(1, 1 - (radius - this.#camera._minRadius) / range))
+		const targetPhi = opts?.phi ?? DEFAULT_CAMERA_PHI + zoomRatio * (Math.PI * 0.49 - DEFAULT_CAMERA_PHI)
+
+		const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT
+		const clampedTarget = this.#camera._clampTargetForPose(
+			center,
+			radius,
+			targetPhi,
+			theta,
+			(vp) => this.#renderer._getBoundingBoxScreenBounds(vp),
+			canvasSize.width,
+			canvasSize.height,
+			margin,
+		)
+
+		return {
+			target: { x: clampedTarget._x, y: clampedTarget._y, z: clampedTarget._z },
+			radius,
+			phi: targetPhi,
+			theta,
+		}
+	}
+
+	/** Resolves the viewport-clamped full-spread camera pose without moving the camera. */
+	getFullSpreadPose(opts?: Omit<Models.Book3D.PoseOptions, 'duration'>): Models.Book3D.CameraPose | null {
+		if (this.#stopped || this.#camera === undefined || this.#renderer === undefined) {
+			return null
+		}
+		const radiusScale = opts?.radiusScale ?? 1
+		const radius = Math.max(
+			this.#camera._minRadius,
+			Math.min(this.#camera._maxRadius, this.#camera._maxRadius * radiusScale),
+		)
+		const phi = opts?.phi ?? DEFAULT_CAMERA_PHI
+		const theta = opts?.theta ?? 0
+		const canvasSize = this.#renderer._getCanvasSize()
+		const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT
+		const clampedTarget = this.#camera._clampTargetForPose(
+			new Vec3(0, 0, 0),
+			radius,
+			phi,
+			theta,
+			(vp) => this.#renderer._getBoundingBoxScreenBounds(vp),
+			canvasSize.width,
+			canvasSize.height,
+			margin,
+		)
+		return {
+			target: { x: clampedTarget._x, y: clampedTarget._y, z: clampedTarget._z },
+			radius,
+			phi,
+			theta,
+		}
+	}
+
+	/** Reads the live 3D camera pose. */
+	getCameraPose(): Models.Book3D.CameraPose | null {
+		if (this.#stopped || this.#camera === undefined) {
+			return null
+		}
+		return this.#camera._getPose()
+	}
+
+	/** Applies an immediate 3D camera pose (for continuous external spline/timeline camera drivers). */
+	setCameraPose(pose: Models.Book3D.CameraPose): void {
+		if (this.#stopped || this.#camera === undefined) {
+			return
+		}
+		this.#flushZoomOutWaiters()
+		this.#camera._setPoseImmediate(
+			new Vec3(pose.target.x, pose.target.y, pose.target.z),
+			pose.radius,
+			pose.phi,
+			pose.theta,
+		)
+		this.#requestFrame()
+	}
+
+	/** Smoothly flies the 3D book camera to frame a normalized viewport `[x, y, w, h]` on `imageId`. */
+	flyToView(imageId: string, view: Models.Camera.View, opts?: Models.Book3D.CameraFlyOptions): Promise<void> {
+		const pose = this.resolveViewPose(imageId, view, opts)
+		if (!pose || this.#camera === undefined) {
+			return Promise.resolve()
+		}
+		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.65
+		const manualZoom = pose.radius < this.#camera._maxRadius - 1e-4
+
+		this.#flushZoomOutWaiters()
+		this.#camera._flyTo(
+			new Vec3(pose.target.x, pose.target.y, pose.target.z),
+			pose.radius,
+			pose.phi,
+			durationSec,
+			manualZoom,
+			opts?.theta,
+		)
+		this.#requestFrame()
+		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
+	}
+
+	/** Smoothly flies the book camera to an explicit cinematic pose (e.g. oblique cover hero view). */
+	flyToPose(opts: Models.Book3D.PoseOptions): Promise<void> {
+		if (this.#stopped || this.#camera === undefined) {
+			return Promise.resolve()
+		}
+		const durationSec = opts.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.9
+		const radius =
+			opts.radiusScale !== undefined
+				? Math.max(
+						this.#camera._minRadius,
+						Math.min(this.#camera._maxRadius, this.#camera._maxRadius * opts.radiusScale),
+					)
+				: undefined
+		this.#flushZoomOutWaiters()
+		this.#camera._flyToPose({
+			radius,
+			phi: opts.phi,
+			theta: opts.theta,
+			duration: durationSec,
+			manualZoom: radius !== undefined ? radius < this.#camera._maxRadius - 1e-4 : undefined,
+		})
+		this.#requestFrame()
+		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
+	}
+
+	/** Projects a normalized viewport rect `[x, y, w, h]` on `imageId` to live screen coordinates. */
+	projectRect(imageId: string, view: Models.Camera.View): Models.Book3D.ProjectedRect | null {
+		if (this.#stopped || this.#camera === undefined || this.#renderer === undefined || view.length < 4) {
+			return null
+		}
+		const x0 = Math.max(0, Math.min(1, view[0]))
+		const y0 = Math.max(0, Math.min(1, view[1]))
+		const x1 = Math.max(x0 + 0.005, Math.min(1, view[0] + view[2]))
+		const y1 = Math.max(y0 + 0.005, Math.min(1, view[1] + view[3]))
+		const pts = [
+			this.#textureToScreen(imageId, x0, y0),
+			this.#textureToScreen(imageId, x1, y0),
+			this.#textureToScreen(imageId, x0, y1),
+			this.#textureToScreen(imageId, x1, y1),
+		]
+		if (pts.some((p) => !p)) {
+			return null
+		}
+		let minX = Infinity
+		let minY = Infinity
+		let maxX = -Infinity
+		let maxY = -Infinity
+		let anyVisible = false
+		for (const p of pts) {
+			if (!p) {
+				continue
+			}
+			if (p.facing && !p.obscured) {
+				anyVisible = true
+			}
+			if (p.x < minX) {
+				minX = p.x
+			}
+			if (p.y < minY) {
+				minY = p.y
+			}
+			if (p.x > maxX) {
+				maxX = p.x
+			}
+			if (p.y > maxY) {
+				maxY = p.y
+			}
+		}
+		return {
+			x: minX,
+			y: minY,
+			width: Math.max(0, maxX - minX),
+			height: Math.max(0, maxY - minY),
+			visible: anyVisible,
+		}
+	}
+
+	/** Smoothly zooms the book camera back to the full fit view. Resolves once settled. */
+	flyToFullView(opts?: Models.Camera.AnimationOptions): Promise<void> {
+		if (this.#stopped || this.#camera === undefined || !this.isZoomedIn()) {
+			return Promise.resolve()
+		}
+		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.55
+		this.#flushZoomOutWaiters()
+		this.#camera._resetZoom(DEFAULT_CAMERA_PHI, durationSec)
+		this.#requestFrame()
+		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
+	}
+
+	#awaitFlight(timeoutMs: number): Promise<void> {
+		if (!this.#camera._isFlying()) {
+			return Promise.resolve()
+		}
+		return new Promise<void>((resolve) => {
+			const waiter = {
+				resolve,
+				timeout: setTimeout(() => {
+					const idx = this.#zoomOutWaiters.indexOf(waiter)
+					if (idx >= 0) {
+						this.#zoomOutWaiters.splice(idx, 1)
+					}
+					resolve()
+				}, timeoutMs),
+			}
+			this.#zoomOutWaiters.push(waiter)
+		})
+	}
+
+	#flushZoomOutWaiters(): void {
+		if (this.#zoomOutWaiters.length === 0) {
+			return
+		}
+		const waiters = this.#zoomOutWaiters
+		this.#zoomOutWaiters = []
+		for (const waiter of waiters) {
+			clearTimeout(waiter.timeout)
+			waiter.resolve()
+		}
 	}
 
 	/**
@@ -376,7 +727,7 @@ export class BookViewer {
 		})
 	}
 
-	setLightingPreset(name: string): void {
+	setLightingPreset(name: string, opts?: Models.Book3D.LightingOptions): void {
 		const p = getPreset(name)
 		if (!p) {
 			return
@@ -385,8 +736,87 @@ export class BookViewer {
 		for (const param of p.params) {
 			params[param.key] = param.default
 		}
-		this.#renderer._setLightingPreset(name, params)
+		if (opts?.params) {
+			Object.assign(params, opts.params)
+		}
+		this.#lightingPreset = name
+		if (opts?.duration && opts.duration > 0) {
+			this.#renderer._transitionLightingPreset(name, params, opts.duration)
+		} else {
+			this.#renderer._setLightingPreset(name, params)
+		}
 		this.#requestFrame()
+	}
+
+	setFlipSpeed(speed: number): void {
+		if (this.#flipAnimator !== undefined) {
+			this.#flipAnimator._flipSpeed = Math.max(0.15, Math.min(4, speed))
+		}
+	}
+
+	setArcPeak(peak: number): void {
+		if (this.#flipAnimator !== undefined) {
+			this.#flipAnimator._arcPeak = Math.max(0.15, Math.min(1.6, peak))
+		}
+	}
+
+	setTiltShift(enabled: boolean, opts?: Models.Book3D.TiltShiftOptions): void {
+		this.#tiltShift = enabled
+		if (this.#renderer !== undefined) {
+			this.#renderer._setTiltShift(enabled, opts)
+			this.#requestFrame()
+		}
+	}
+
+	setCinematicDrift(enabled: boolean, opts?: Models.Book3D.DriftOptions): void {
+		if (this.#camera !== undefined) {
+			this.#camera._setCinematicDrift(enabled, opts)
+			if (enabled) {
+				this.#requestFrame()
+			}
+		}
+	}
+
+	/** Creates a clean public {@link Models.Book3D.Controller} facade backed by this viewer. @internal */
+	_createController(): Models.Book3D.Controller {
+		return {
+			ready: this._ready,
+			goto: (pageIdx, opts) => this.goto(pageIdx, opts),
+			nextPage: (opts) => {
+				this._nextPage(opts?.grabRow, opts)
+			},
+			prevPage: (opts) => {
+				this._prevPage(opts?.grabRow, opts)
+			},
+			getCurrentPage: () => this._getCurrentPage(),
+			getPageCount: () => this._getPageCount(),
+			isZoomedIn: () => this.isZoomedIn(),
+			flyToView: (imageId, view, opts) => this.flyToView(imageId, view, opts),
+			flyToFullView: (opts) => this.flyToFullView(opts),
+			flyToPose: (opts) => this.flyToPose(opts),
+			resolveViewPose: (imageId, view, opts) => this.resolveViewPose(imageId, view, opts),
+			getFullSpreadPose: (opts) => this.getFullSpreadPose(opts),
+			getCameraPose: () => this.getCameraPose(),
+			setCameraPose: (pose) => {
+				this.setCameraPose(pose)
+			},
+			setLighting: (preset, opts) => {
+				this.setLightingPreset(preset, opts)
+			},
+			setFlipSpeed: (speed) => {
+				this.setFlipSpeed(speed)
+			},
+			setArcPeak: (peak) => {
+				this.setArcPeak(peak)
+			},
+			setTiltShift: (enabled, opts) => {
+				this.setTiltShift(enabled, opts)
+			},
+			setCinematicDrift: (enabled, opts) => {
+				this.setCinematicDrift(enabled, opts)
+			},
+			projectRect: (imageId, view) => this.projectRect(imageId, view),
+		}
 	}
 
 	/**
@@ -489,11 +919,10 @@ export class BookViewer {
 		rotX?: number,
 		rotY?: number,
 		rotZ?: number,
-		transY?: number,
+		_transY?: number,
 		scaleX?: number,
 		scaleY?: number,
 	): { matrix: Float32Array; facing: boolean; obscured: boolean } | null {
-		void transY
 		// `width` is the element's content width in CSS pixels: `scale` is a
 		// fraction of the page width, so the object's world width is
 		// `scale·pageWidth` no matter how many CSS pixels the content has.
@@ -555,84 +984,33 @@ export class BookViewer {
 		const rx = rotX ?? 0,
 			ry = rotY ?? 0,
 			rz = rotZ ?? 0
-		const cx = Math.cos(rx),
-			sx = Math.sin(rx)
-		const cy = Math.cos(ry),
-			sy = Math.sin(ry)
-		const cz = Math.cos(rz),
-			sz = Math.sin(rz)
 		const sX = (scale * (scaleX ?? 1) * lenU) / pxW
 		const sY = (scale * (scaleY ?? 1) * lenU) / pxW
 		const sZ = (scale * lenU) / pxW
 
-		// Column-major 4x4 multiply: o = a · b.
-		const mRx = new Float32Array(16)
-		mRx[0] = 1
-		mRx[5] = cx
-		mRx[6] = sx
-		mRx[9] = -sx
-		mRx[10] = cx
-		mRx[15] = 1
-		const mRy = new Float32Array(16)
-		mRy[0] = cy
-		mRy[2] = -sy
-		mRy[5] = 1
-		mRy[8] = sy
-		mRy[10] = cy
-		mRy[15] = 1
-		const mRz = new Float32Array(16)
-		mRz[0] = cz
-		mRz[1] = sz
-		mRz[4] = -sz
-		mRz[5] = cz
-		mRz[10] = 1
-		mRz[15] = 1
-
-		const mS = new Float32Array(16)
-		mS[0] = sX
-		mS[5] = sY
-		mS[10] = sZ
-		mS[15] = 1
-
-		// Orient the object's local frame onto the page surface: X along image u,
-		// Y along image v, Z along the outward normal.
-		const mOrient = new Float32Array(16)
-		mOrient[0] = ux
-		mOrient[1] = uy
-		mOrient[2] = uz
-		mOrient[4] = vx
-		mOrient[5] = vy
-		mOrient[6] = vz
-		mOrient[8] = nx
-		mOrient[9] = ny
-		mOrient[10] = nz
-		mOrient[15] = 1
-
-		// Translate to the anchor world point.
-		const mPlace = new Float32Array(16)
-		mPlace[0] = 1
-		mPlace[5] = 1
-		mPlace[10] = 1
-		mPlace[15] = 1
-		mPlace[12] = px
-		mPlace[13] = py
-		mPlace[14] = pz
-
-		// NDC → CSS pixels (y flipped, origin at the screen center).
-		const mPx = new Float32Array(16)
-		mPx[0] = clientWidth * 0.5
-		mPx[5] = -clientHeight * 0.5
-		mPx[10] = 1
-		mPx[12] = 0
-		mPx[13] = 0
-		mPx[15] = 1
-
 		// Full chain: object scale → object rotation → surface orientation →
-		// world → clip → screen. This produces a true perspective matrix so the
-		// element renders foreshortened like it lies flat on the image.
-		const vp64 = new Float32Array(viewProj.arr)
-		const mWorld = mul4(mPlace, mul4(mOrient, mul4(mRz, mul4(mRy, mul4(mRx, mS)))))
-		const out = mul4(mPx, mul4(vp64, mWorld))
+		// world → clip → screen. Start with `mPlace · mOrient`, right-multiply
+		// Rz · Ry · Rx · S, then left-multiply by `viewProj` and NDC→CSS scale.
+		const mWorld = new Mat4(ux, uy, uz, 0, vx, vy, vz, 0, nx, ny, nz, 0, px, py, pz, 1)
+		if (rz !== 0) {
+			mWorld._rotateZ(rz)
+		}
+		if (ry !== 0) {
+			mWorld._rotateY(ry)
+		}
+		if (rx !== 0) {
+			mWorld._rotateX(rx)
+		}
+		mWorld._scale(sX, sY, sZ)
+		mWorld._multiply(viewProj)
+
+		const out = mWorld.arr
+		const halfW = clientWidth * 0.5
+		const negHalfH = -clientHeight * 0.5
+		for (let c = 0; c < 16; c += 4) {
+			out[c] *= halfW
+			out[c + 1] *= negHalfH
+		}
 
 		// Normalize by the anchor's clip-space w so its matrix column maps to
 		// exactly its screen pixel position: m[12] = screenX, m[13] = screenY
@@ -654,22 +1032,28 @@ export class BookViewer {
 	// Shared texture-coordinate helpers
 	// ═══════════════════════════════════════════════════════════════
 
-	#resolveTextureContext(imageId: string, u: number, v: number): TextureContext | null {
+	#lookupImagePage(imageId: string): { pageIndex: number; side: 0 | 1 } | null {
 		if (this.#images.length === 0 || this.#meshes.length === 0) {
 			return null
 		}
-
-		const imageIndex = this.#images.findIndex((img) => img.id === imageId)
-		if (imageIndex < 0) {
+		const imageIndex = this.#imageIndexById.get(imageId)
+		if (imageIndex === undefined) {
 			return null
 		}
-
 		// Front texture of page p is images[2p], back texture is images[2p + 1].
 		const pageIndex = Math.floor(imageIndex / 2)
-		const side: 0 | 1 = imageIndex % 2 === 0 ? 0 : 1
 		if (pageIndex >= this.#meshes.length) {
 			return null
 		}
+		return { pageIndex, side: imageIndex % 2 === 0 ? 0 : 1 }
+	}
+
+	#resolveTextureContext(imageId: string, u: number, v: number): TextureContext | null {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const { pageIndex, side } = loc
 
 		const mesh = this.#meshes[pageIndex]
 		const result = uvToWorldPosition(mesh, u, v, side, this.#textureRegion(pageIndex, side))
@@ -694,30 +1078,20 @@ export class BookViewer {
 		return { uMin: arr[o], vMin: arr[o + 1], fU: arr[o + 2], fV: arr[o + 3] }
 	}
 
-	#getViewProjection(): { perspective: Mat4; viewProj: Mat4; clientWidth: number; clientHeight: number } | null {
+	#getViewProjection(): { viewProj: Mat4; clientWidth: number; clientHeight: number } | null {
 		const canvas = this.#renderer._getCanvas()
-		const { clientWidth } = canvas
-		const { clientHeight } = canvas
+		const { clientWidth, clientHeight } = canvas
 		if (clientWidth <= 0 || clientHeight <= 0) {
 			return null
 		}
 
-		const view = this.#camera._getViewMatrix()
 		const aspect = canvas.width / Math.max(1, canvas.height)
-		const perspective = new Mat4()
-		perspective._perspective(Math.PI * 0.25, aspect, 0.1, 50)
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build
-		// `perspective·view` by copying the view first, then multiplying by proj.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(perspective)
-
-		return { perspective, viewProj, clientWidth, clientHeight }
+		const viewProj = this.#camera._getViewProjectionMatrix(aspect)
+		return { viewProj, clientWidth, clientHeight }
 	}
 
 	#projectTextureToScreen(point: Vec3): {
 		screen: { x: number; y: number }
-		perspective: Mat4
 		viewProj: Mat4
 		clientWidth: number
 		clientHeight: number
@@ -764,7 +1138,8 @@ export class BookViewer {
 		if (!obscured) {
 			const { origin, direction } = this.#camera._getPickRay(screen.x, screen.y)
 			const hit = rayIntersectMeshes(this.#meshes, origin, direction)
-			if (hit) {
+			// Ignore hits against the same page mesh (e.g. a rigid CoverMesh's opposite face).
+			if (hit && hit._meshIndex !== pageIndex) {
 				const tTarget =
 					(world._x - origin._x) * direction._x +
 					(world._y - origin._y) * direction._y +
@@ -780,7 +1155,7 @@ export class BookViewer {
 
 	#gotoInstant(pageIdx: number): void {
 		this.#currentPage = pageIdx
-		this.#selectedPage = pageIdx
+		this.#selectedPage = Math.min(pageIdx, this.#pageCount - 1)
 
 		const progress = new Float32Array(this.#pageCount)
 		for (let pi = 0; pi < this.#pageCount; pi++) {
@@ -824,7 +1199,7 @@ export class BookViewer {
 	}
 
 	_getPageCount(): number {
-		return this.#pageCount
+		return this.#spreadCount
 	}
 
 	/**
@@ -864,6 +1239,10 @@ export class BookViewer {
 	 */
 	_stop(): void {
 		this.#stopped = true
+		if (this.#initFrameTimer !== undefined) {
+			clearTimeout(this.#initFrameTimer)
+			this.#initFrameTimer = undefined
+		}
 		Frame.cancel(this.#frame)
 		// A `goto()` cascade has to stop with the viewer: every pending step calls
 		// `_nextPage`/`_prevPage`, whose `#onPageChange` drives the gallery and therefore the
@@ -875,6 +1254,12 @@ export class BookViewer {
 		this.#gotoMachine.send({ type: 'cancel' })
 		// Resolve whoever is waiting on that cascade instead of leaving them on the 3 s fallback.
 		this.#flushGotoWaiters()
+		this.#flushZoomOutWaiters()
+		this.#iiifManager?._destroy()
+		this.#iiifManager = null
+		if (this.#renderer !== undefined) {
+			this.#renderer._destroy()
+		}
 		// A viewer that never got past WebGL setup has no listeners or handlers to detach.
 		if (!this.#listenersReady) {
 			return
@@ -889,21 +1274,27 @@ export class BookViewer {
 		this.#listenerCanvas?.removeEventListener('webglcontextrestored', this.#onContextRestored)
 	}
 
-	_nextPage(grabRow?: number): void {
+	_nextPage(grabRow?: number, opts?: Models.Book3D.FlipOptions): void {
 		this.#cancelDrag()
-		if (this.#flipAnimator !== undefined && this.#currentPage < this.#pageCount - 1) {
+		if (this.#flipAnimator !== undefined && this.#currentPage < this.#spreadCount - 1) {
 			this.#inputHandler._operation = 'none'
 			this.#selectedPage = this.#currentPage
 			const useGrabRow = grabRow ?? this.#inputHandler._lastClickGrabRow ?? undefined
 			this.#inputHandler._lastClickGrabRow = null
-			this.#flipAnimator._flipLeft(this.#selectedPage, useGrabRow)
+			this.#flipAnimator._flipLeft(this.#selectedPage, useGrabRow, opts)
+			this.#onPageFlipStart?.({
+				pageIndex: this.#selectedPage,
+				direction: 1,
+				speed: opts?.flipSpeed ?? this.#flipAnimator._flipSpeed,
+				isCover: this.#hardCover && (this.#selectedPage === 0 || this.#selectedPage === this.#pageCount - 1),
+			})
 			this.#currentPage++
 			this.#onPageChange?.(this.#currentPage)
 			this.#requestFrame()
 		}
 	}
 
-	_prevPage(grabRow?: number): void {
+	_prevPage(grabRow?: number, opts?: Models.Book3D.FlipOptions): void {
 		this.#cancelDrag()
 		if (this.#flipAnimator !== undefined && this.#currentPage > 0) {
 			this.#inputHandler._operation = 'none'
@@ -911,7 +1302,13 @@ export class BookViewer {
 			this.#selectedPage = this.#currentPage
 			const useGrabRow = grabRow ?? this.#inputHandler._lastClickGrabRow ?? undefined
 			this.#inputHandler._lastClickGrabRow = null
-			this.#flipAnimator._flipRight(this.#selectedPage, useGrabRow)
+			this.#flipAnimator._flipRight(this.#selectedPage, useGrabRow, opts)
+			this.#onPageFlipStart?.({
+				pageIndex: this.#selectedPage,
+				direction: -1,
+				speed: opts?.flipSpeed ?? this.#flipAnimator._flipSpeed,
+				isCover: this.#hardCover && (this.#selectedPage === 0 || this.#selectedPage === this.#pageCount - 1),
+			})
 			this.#onPageChange?.(this.#currentPage)
 			this.#requestFrame()
 		}
@@ -936,7 +1333,14 @@ export class BookViewer {
 
 		const { pageCnt, pageIdxes, totalImagePages, aspectsForInit, frontAspects, backAspects, avgAspect } =
 			computePageLayout(images)
+		this.#spreadCount = pageIdxes.length
 		this.#images = images
+		this.#imageIndexById.clear()
+		for (let i = 0; i < images.length; i++) {
+			if (!this.#imageIndexById.has(images[i].id)) {
+				this.#imageIndexById.set(images[i].id, i)
+			}
+		}
 
 		const ok = this.#initGeometry(pageCnt, aspectsForInit, options)
 		if (!ok) {
@@ -953,13 +1357,16 @@ export class BookViewer {
 
 		const startPageIdx = options._startPageIdx
 		if (startPageIdx !== undefined && startPageIdx > 0 && startPageIdx < totalImagePages) {
-			const pageIdx = Math.min(Math.ceil(startPageIdx / 2), this.#pageCount - 1)
+			const pageIdx = Math.min(Math.ceil(startPageIdx / 2), this.#spreadCount - 1)
 			this.#gotoInstant(pageIdx)
 		}
 
-		await initSolver(this.#meshes, this.#pageCount)
+		this.#solver._init(this.#meshes)
 
 		await this.#loadPageTextures(images)
+		if (this.#stopped) {
+			return
+		}
 
 		this.#iiifManager = new IIIFTextureManager(this.#renderer, options._iiifBaseUrl)
 		this.#iiifManager._onRequestFrame = () => {
@@ -969,7 +1376,8 @@ export class BookViewer {
 
 		this.#onPageChange?.(this.#currentPage)
 
-		setTimeout(() => {
+		this.#initFrameTimer = globalThis.setTimeout(() => {
+			this.#initFrameTimer = undefined
 			this.#requestFrame()
 		}, 500)
 	}
@@ -1127,9 +1535,8 @@ export class BookViewer {
 		const front = new Float32Array(pageCnt * 4)
 		const back = new Float32Array(pageCnt * 4)
 		for (let p = 0; p < pageCnt; p++) {
-			const isCover = this.#meshes[p] instanceof CoverMesh
 			this.#setRegion(front, p, computeTexRegion(frontAspects[p], pageAspect, false))
-			this.#setRegion(back, p, computeTexRegion(backAspects[p], pageAspect, !isCover))
+			this.#setRegion(back, p, computeTexRegion(backAspects[p], pageAspect, true))
 		}
 		this.#frontRegions = front
 		this.#backRegions = back
@@ -1151,6 +1558,25 @@ export class BookViewer {
 		this.#flipAnimator._reset(this.#meshes)
 	}
 
+	#screenToTexture(imageId: string, sx: number, sy: number): { x: number; y: number } | null {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const { pageIndex, side } = loc
+		const { origin, direction } = this.#camera._getPickRay(sx, sy)
+		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
+		if (!hit || hit._meshIndex !== pageIndex) {
+			return null
+		}
+		const isCover = this.#meshes[pageIndex] instanceof CoverMesh
+		const uMapped = isCover || side === 0 ? hit._u : 1 - hit._u
+		const r = this.#textureRegion(pageIndex, side)
+		const x = r && r.fU > 0 ? (uMapped - r.uMin) / r.fU : uMapped
+		const y = r && r.fV > 0 ? (hit._v - r.vMin) / r.fV : hit._v
+		return { x, y }
+	}
+
 	_hookImageBook3d(img: MicrioImage) {
 		if (img.camera._getMatrixOverride) {
 			return
@@ -1162,6 +1588,21 @@ export class BookViewer {
 				const visible = out?.facing && !out.obscured
 				cooArr[0] = visible ? out.x : -1
 				cooArr[1] = visible ? out.y : -1
+				return cooArr
+			}
+		}
+		if (!img.camera._getCooDirectOverride) {
+			const cooArr = new Float64Array(5)
+			img.camera._getCooDirectOverride = (x: number, y: number, noLimit?: boolean) => {
+				const out = this.#screenToTexture(img.id, x, y)
+				if (!out) {
+					cooArr[0] = -1
+					cooArr[1] = -1
+					return cooArr
+				}
+				cooArr[0] = noLimit ? out.x : Math.max(0, Math.min(1, out.x))
+				cooArr[1] = noLimit ? out.y : Math.max(0, Math.min(1, out.y))
+				cooArr[2] = 1
 				return cooArr
 			}
 		}
@@ -1179,6 +1620,10 @@ export class BookViewer {
 			const out = this.#textureToMatrix(img.id, x, y, scale, width, rotX, rotY, rotZ, 0, scaleX, scaleY)
 			return out && out.facing && !out.obscured ? out.matrix : new Float32Array()
 		}
+		img.camera._flyToViewOverride = (view, opts) => this.flyToView(img.id, view, opts)
+		img.camera._flyToCooOverride = (coords, opts) =>
+			this.flyToView(img.id, [Math.max(0, coords[0] - 0.15), Math.max(0, coords[1] - 0.15), 0.3, 0.3], opts)
+		img.camera._flyToFullViewOverride = (opts) => this.flyToFullView(opts)
 	}
 
 	#setupInputCallbacks(): void {
@@ -1263,18 +1708,14 @@ export class BookViewer {
 			const crossedToLeft = startedOnRight && progress > 0.5
 			const crossedToRight = startedOnLeft && progress < 0.5
 
-			if (crossedToLeft) {
+			if (crossedToLeft && dragPageIndex === this.#currentPage && this.#currentPage < this.#spreadCount - 1) {
 				this.#flipAnimator._endDrag(dragPageIndex, 1)
-				if (dragPageIndex === this.#currentPage && this.#currentPage < this.#pageCount - 1) {
-					this.#currentPage++
-					this.#onPageChange?.(this.#currentPage)
-				}
-			} else if (crossedToRight) {
+				this.#currentPage++
+				this.#onPageChange?.(this.#currentPage)
+			} else if (crossedToRight && dragPageIndex === this.#currentPage - 1 && this.#currentPage > 0) {
 				this.#flipAnimator._endDrag(dragPageIndex, -1)
-				if (dragPageIndex === this.#currentPage - 1 && this.#currentPage > 0) {
-					this.#currentPage--
-					this.#onPageChange?.(this.#currentPage)
-				}
+				this.#currentPage--
+				this.#onPageChange?.(this.#currentPage)
 			} else {
 				this.#flipAnimator._endDrag(dragPageIndex, startedOnRight ? -1 : 1)
 			}
@@ -1354,57 +1795,42 @@ export class BookViewer {
 		}
 	}
 
-	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
+	#raycastPage(screenX: number, screenY: number): PageDragResult | null {
 		const canvas = this.#renderer._getCanvas()
 		const rect = canvas.getBoundingClientRect()
-		const sx = screenX - rect.left
-		const sy = screenY - rect.top
-
 		if (rect.width <= 0 || rect.height <= 0) {
 			return null
 		}
-
-		const { origin, direction } = this.#camera._getPickRay(sx, sy)
+		const { origin, direction } = this.#camera._getPickRay(screenX - rect.left, screenY - rect.top)
 		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
 		if (!hit) {
 			return null
 		}
-
 		const mesh = this.#meshes[hit._meshIndex]
-		const grabRow = 0.5 - hit._point._z / mesh._paperHeight
-		const clampedGrabRow = Math.max(0, Math.min(1, grabRow))
-
+		const grabRow = Math.max(0, Math.min(1, 0.5 - hit._point._z / mesh._paperHeight))
 		return {
 			pageIndex: hit._meshIndex,
-			grabRow: clampedGrabRow,
+			grabRow,
 			worldX: hit._point._x,
 		}
 	}
 
-	#handlePageClick = (screenX: number, screenY: number): PageClickResult | null => {
-		const canvas = this.#renderer._getCanvas()
-		const rect = canvas.getBoundingClientRect()
-		const sx = screenX - rect.left
-		const sy = screenY - rect.top
-
-		if (rect.width <= 0 || rect.height <= 0) {
-			return null
-		}
-
-		const { origin, direction } = this.#camera._getPickRay(sx, sy)
-		const hit = rayIntersectMeshes(this.#meshes, origin, direction)
+	#raycastForDrag(screenX: number, screenY: number): PageDragResult | null {
+		const hit = this.#raycastPage(screenX, screenY)
 		if (!hit) {
 			return null
 		}
+		// Only the top-most turnable page on either side of the current spread may be dragged:
+		// - right side: `#currentPage`, when another spread (including the closed back cover) follows
+		// - left side: `#currentPage - 1`, when open past the front cover
+		const canDragRight = hit.pageIndex === this.#currentPage && this.#currentPage < this.#spreadCount - 1
+		const canDragLeft = hit.pageIndex === this.#currentPage - 1 && this.#currentPage > 0
+		return canDragRight || canDragLeft ? hit : null
+	}
 
-		const mesh = this.#meshes[hit._meshIndex]
-		const grabRow = 0.5 - hit._point._z / mesh._paperHeight
-		const clampedGrabRow = Math.max(0, Math.min(1, grabRow))
-
-		return {
-			direction: hit._point._x < 0 ? 'prev' : 'next',
-			grabRow: clampedGrabRow,
-		}
+	#handlePageClick = (screenX: number, screenY: number): PageClickResult | null => {
+		const hit = this.#raycastPage(screenX, screenY)
+		return hit ? { direction: hit.worldX < 0 ? 'prev' : 'next', grabRow: hit.grabRow } : null
 	}
 
 	#handleZoomRaycast(sx: number, sy: number): Vec3 | null {
@@ -1417,6 +1843,9 @@ export class BookViewer {
 		const drawn: { id: string; pageIndex: number; side: 0 | 1 }[] = []
 		const seen = new Set<string>()
 		const push = (pageIndex: number, side: 0 | 1): void => {
+			if (pageIndex < 0 || pageIndex >= this.#pageCount) {
+				return
+			}
 			const img = this.#images[pageIndex * 2 + side]
 			if (img !== undefined && !seen.has(img.id)) {
 				seen.add(img.id)
@@ -1479,49 +1908,15 @@ export class BookViewer {
 		vp: { viewProj: Mat4; clientWidth: number; clientHeight: number },
 		steps: number,
 	): [number, number, number, number] | null {
-		const mesh = this.#meshes[pageIndex]
-		const region = this.#textureRegion(pageIndex, side)
-		let maxU = -Infinity,
-			maxV = -Infinity,
-			minU = Infinity,
-			minV = Infinity
-		let visible = 0
-
-		for (let i = 0; i <= steps; i++) {
-			const u = i / steps
-			for (let j = 0; j <= steps; j++) {
-				const v = j / steps
-				const point = sampleMeshPosition(mesh, u, v, side, region)
-				if (!point) {
-					continue
-				}
-				const screen = projectWorldToScreen(point, vp.viewProj, vp.clientWidth, vp.clientHeight)
-				if (!screen) {
-					continue
-				}
-				if (screen.x < 0 || screen.x > vp.clientWidth || screen.y < 0 || screen.y > vp.clientHeight) {
-					continue
-				}
-				if (u < minU) {
-					minU = u
-				}
-				if (v < minV) {
-					minV = v
-				}
-				if (u > maxU) {
-					maxU = u
-				}
-				if (v > maxV) {
-					maxV = v
-				}
-				visible++
-			}
-		}
-
-		if (visible === 0) {
-			return null
-		}
-		return [minU, minV, maxU - minU, maxV - minV]
+		return computeVisibleUvBounds(
+			this.#meshes[pageIndex],
+			side,
+			this.#textureRegion(pageIndex, side),
+			vp.viewProj,
+			vp.clientWidth,
+			vp.clientHeight,
+			steps,
+		)
 	}
 
 	#frame = (time: number): void => {
@@ -1556,7 +1951,10 @@ export class BookViewer {
 			PAGE_THICKNESS,
 		)
 
-		const progress = new Float32Array(this.#pageCount)
+		if (this.#progressScratch.length !== this.#pageCount) {
+			this.#progressScratch = new Float32Array(this.#pageCount)
+		}
+		const progress = this.#progressScratch
 		for (let pi = 0; pi < this.#pageCount; pi++) {
 			progress[pi] = this.#flipAnimator._getPageProgress(pi)
 		}
@@ -1589,6 +1987,9 @@ export class BookViewer {
 		}
 		this.#camera._update(dt)
 		this.#updateViewportClamp()
+		if (this.#zoomOutWaiters.length > 0 && !this.#camera._isFlying()) {
+			this.#flushZoomOutWaiters()
+		}
 		this.#renderer._render(this.#camera)
 		const drawn = this.#getDrawnImageBounds()
 		if (this.#onViewChange && this.#camera._isMoving()) {
@@ -1605,12 +2006,13 @@ export class BookViewer {
 			this.#flipAnimator._animating ||
 			(this.#inputHandler !== undefined && this.#inputHandler._operation !== 'none') ||
 			this.#renderer._isLightingAnimated() ||
+			this.#renderer._isLightingTransitioning() ||
 			this.#camera._isMoving()
 
 		return shouldContinue
 	}
 	#syncSolverResults(): void {
-		if (!isSolverReady()) {
+		if (!this.#solver._ready) {
 			// Nothing can simulate these pages (a cover-only book has no paper mesh). Keep
 			// them while a drag/flip still needs buffers, then release the frame loop.
 			if (
@@ -1623,36 +2025,32 @@ export class BookViewer {
 			return
 		}
 
-		for (let pi = 0; pi < this.#pageCount; pi++) {
-			if (!this.#activePageSet.has(pi)) {
-				continue
-			}
-			if (this.#flipAnimator._isPageAnimating(pi) || this.#flipAnimator._isPageDragging(pi)) {
-				continue
-			}
-
+		for (const pi of this.#activePageSet) {
 			const pos = this.#meshes[pi]._positions
 			const prev = this.#prevPositions[pi]
-			let maxDelta = 0
-			for (let i = 0; i < pos.length; i++) {
-				const d = Math.abs(pos[i] - prev[i])
-				if (d > maxDelta) {
-					maxDelta = d
+			if (!this.#flipAnimator._isPageAnimating(pi) && !this.#flipAnimator._isPageDragging(pi)) {
+				let maxDelta = 0
+				for (let i = 0; i < pos.length; i++) {
+					const d = Math.abs(pos[i] - prev[i])
+					if (d > maxDelta) {
+						maxDelta = d
+					}
+				}
+				if (maxDelta < DELTA_IDLE_THRESHOLD) {
+					this.#activePageSet.delete(pi)
 				}
 			}
-			if (maxDelta < DELTA_IDLE_THRESHOLD) {
-				this.#activePageSet.delete(pi)
-			}
-		}
-
-		for (let pi = 0; pi < this.#pageCount; pi++) {
-			this.#prevPositions[pi].set(this.#meshes[pi]._positions)
+			prev.set(pos)
 		}
 	}
 
 	#snapPageSpineY(pi: number, targetY: number, updateRenderer: boolean, updatePrev: boolean): void {
 		const m = this.#meshes[pi]
-		const delta = targetY - m._positions[1]
+		// Align each rigid cover by its inner face (back face for front cover `pi === 0`,
+		// front face for back cover) so cover board thickness always extends strictly outward
+		// from the paper block and never pokes through adjacent interior pages.
+		const currentY = m instanceof CoverMesh && pi === 0 ? m._positions[VERTEX_COUNT * 3 + 1] : m._positions[1]
+		const delta = targetY - currentY
 		if (Math.abs(delta) <= 0.0001) {
 			return
 		}
@@ -1737,7 +2135,7 @@ export class BookViewer {
 	}
 
 	#dispatchPhysics(dt: number, progress: Float32Array): void {
-		if (!isSolverReady()) {
+		if (!this.#solver._ready) {
 			return
 		}
 
@@ -1766,7 +2164,7 @@ export class BookViewer {
 		// During a goto, pages that are still turning stay lively. A page that has already
 		// landed settles on the normal damping instead of bouncing for the rest of the riffle.
 		if (!gotoActive || turningPages.length === 0) {
-			dispatchSolve(
+			this.#solver._dispatchSolve(
 				subDt,
 				activeIndices,
 				substeps,
@@ -1781,7 +2179,7 @@ export class BookViewer {
 			return
 		}
 
-		dispatchSolve(
+		this.#solver._dispatchSolve(
 			subDt,
 			turningPages,
 			substeps,
@@ -1794,7 +2192,7 @@ export class BookViewer {
 			activeIndices.length,
 		)
 		if (settledPages.length > 0) {
-			dispatchSolve(
+			this.#solver._dispatchSolve(
 				subDt,
 				settledPages,
 				substeps,
@@ -1817,21 +2215,28 @@ export class BookViewer {
 	}
 
 	#updateViewportClamp(): void {
-		const near = 0.1
-		const far = 50
 		const canvasSize = this.#renderer._getCanvasSize()
-		const proj = new Mat4()
-		proj._perspective(Math.PI * 0.25, canvasSize.width / Math.max(1, canvasSize.height), near, far)
-		const view = this.#camera._getViewMatrix()
-		// $render/mat's Mat4._multiply(o) computes `this = o·this`, so build
-		// `proj·view` by copying the view first, then multiplying by proj.
-		const viewProj = new Mat4()
-		viewProj._copy(view)
-		viewProj._multiply(proj)
+		const viewProj = this.#camera._getViewProjectionMatrix(canvasSize.width / Math.max(1, canvasSize.height))
 		const screenBounds = this.#renderer._getBoundingBoxScreenBounds(viewProj)
 		if (screenBounds) {
 			const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT
 			this.#camera._clampViewport(screenBounds, canvasSize.width, canvasSize.height, margin)
+		}
+	}
+
+	async #loadBaseBitmap(img: Models.ImageInfo.ImageInfo): Promise<TextureBitmap> {
+		try {
+			return await archive._getImageById(img.id)
+		} catch {
+			// Live draft / non-archived books (e.g. opened via `openGallery(bundles, config)`)
+			// fall back to a compact IIIF thumbnail for base page textures.
+			const tileId = img.tilesId || img.id
+			const base = (img.iiifBase ?? this.#iiifBaseUrl).replace(/\/$/, '')
+			const res = await fetch(`${base}/${tileId}/full/!256,/0/default.webp`)
+			if (!res.ok) {
+				throw new Error(`HTTP ${res.status}`)
+			}
+			return await createImageBitmap(await res.blob())
 		}
 	}
 
@@ -1848,9 +2253,11 @@ export class BookViewer {
 					let frontBitmap: TextureBitmap | undefined
 					let backBitmap: TextureBitmap | undefined
 					try {
-						frontBitmap = await archive._getImageById(frontImg.id)
-						backBitmap = backImg !== undefined ? await archive._getImageById(backImg.id) : frontBitmap
-						this.#renderer._setPageTextures(p, frontBitmap, backBitmap)
+						frontBitmap = await this.#loadBaseBitmap(frontImg)
+						backBitmap = backImg !== undefined ? await this.#loadBaseBitmap(backImg) : frontBitmap
+						if (!this.#stopped) {
+							this.#renderer._setPageTextures(p, frontBitmap, backBitmap)
+						}
 					} catch (err) {
 						console.warn(`Failed to load textures for page ${p}:`, err)
 					} finally {

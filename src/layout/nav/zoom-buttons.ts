@@ -5,9 +5,6 @@ import { i18n } from '$core/i18n/strings'
 
 /** Custom element providing zoom in / zoom out buttons */
 class MicrioZoomButtons extends MicrioElement {
-	/** The custom element tag name @internal */
-	static tag = 'micrio-zoom-buttons'
-
 	#btnIn: HTMLElement | undefined
 	#btnOut: HTMLElement | undefined
 
@@ -79,4 +76,4 @@ class MicrioZoomButtons extends MicrioElement {
 	}
 }
 
-customElements.define(MicrioZoomButtons.tag, MicrioZoomButtons)
+customElements.define('micrio-zoom-buttons', MicrioZoomButtons)

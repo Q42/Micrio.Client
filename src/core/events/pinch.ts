@@ -95,6 +95,7 @@ export class PinchHandler {
 	 * @param e The TouchEvent or MouseEvent.
 	 */
 	stop = (e: MouseEvent | TouchEvent): void => {
+		self.removeEventListener('touchend', this.stop, eventPassiveCapture)
 		pinchStop(this.#ctx, e, this.#move)
 
 		if (e instanceof TouchEvent) {

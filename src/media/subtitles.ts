@@ -29,9 +29,6 @@ import './subtitles.css'
 
 /** Custom element that fetches and renders VTT subtitles synchronized with media playback. */
 class MicrioSubtitles extends MicrioElement<SubtitlesProps> {
-	/* @internal */
-	static tag = 'micrio-subtitles'
-
 	#props: SubtitlesProps = {}
 	#pushedTime: number | undefined
 	#cues: Models.ImageData.Event[] = []
@@ -158,8 +155,13 @@ class MicrioSubtitles extends MicrioElement<SubtitlesProps> {
 			this.#currentCue = undefined
 			return
 		}
-		const cue = this.#cues.find((e) => e.start <= this.#currentTime && e.end >= this.#currentTime)
-		if (cue === this.#currentCue) {
+		const t = this.#currentTime
+		const cur = this.#currentCue
+		if (cur && cur.start <= t && cur.end >= t) {
+			return
+		}
+		const cue = this.#cues.find((e) => e.start <= t && e.end >= t)
+		if (cue === cur) {
 			return
 		}
 		this.#currentCue = cue
@@ -180,4 +182,4 @@ class MicrioSubtitles extends MicrioElement<SubtitlesProps> {
 	}
 }
 
-customElements.define(MicrioSubtitles.tag, MicrioSubtitles)
+customElements.define('micrio-subtitles', MicrioSubtitles)
