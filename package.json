@@ -1,6 +1,6 @@
 {
 	"name": "@micrio/client-src",
-	"version": "7.5.0-alpha.4",
+	"version": "7.5.0-alpha.5",
 	"description": "Micrio client image viewer source repository",
 	"main": "micrio.js",
 	"type": "module",

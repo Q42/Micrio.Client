@@ -1,6 +1,6 @@
 {
 	"name": "@micrio/client",
-	"version": "7.5.0-alpha.4",
+	"version": "7.5.0-alpha.5",
 	"description": "Micrio Client image viewer",
 	"main": "micrio.min.js",
 	"types": "micrio.min.d.ts",
