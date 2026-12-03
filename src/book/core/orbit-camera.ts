@@ -191,6 +191,44 @@ export class OrbitCamera {
 		return this.#flight !== null
 	}
 
+	/** Snapshot of the live camera pose for continuous external spline/timeline choreography. */
+	_getPose(): { target: { x: number; y: number; z: number }; radius: number; phi: number; theta: number } {
+		return {
+			target: { x: this._target._x, y: this._target._y, z: this._target._z },
+			radius: this._radius,
+			phi: this._phi,
+			theta: this._theta,
+		}
+	}
+
+	/** Applies an immediate camera pose (cancels any active discrete flight and syncs damping targets). */
+	_setPoseImmediate(target: Vec3, radius: number, phi: number, theta: number): void {
+		this.#flight = null
+		const clampedRadius = Math.max(this._minRadius, Math.min(this._maxRadius, radius))
+		const clampedPhi = Math.max(0.08, Math.min(Math.PI * 0.495, phi))
+		const tx =
+			this._panBoundsMin && this._panBoundsMax
+				? Math.max(this._panBoundsMin._x, Math.min(this._panBoundsMax._x, target._x))
+				: target._x
+		const ty =
+			this._panBoundsMin && this._panBoundsMax
+				? Math.max(this._panBoundsMin._y, Math.min(this._panBoundsMax._y, target._y))
+				: target._y
+		const tz =
+			this._panBoundsMin && this._panBoundsMax
+				? Math.max(this._panBoundsMin._z, Math.min(this._panBoundsMax._z, target._z))
+				: target._z
+		this._target._set(tx, ty, tz)
+		this.#targetTarget._set(tx, ty, tz)
+		this._radius = clampedRadius
+		this.#targetRadius = clampedRadius
+		this._phi = clampedPhi
+		this.#targetPhi = clampedPhi
+		this._theta = theta
+		this.#targetTheta = theta
+		this._manualZoomActive = clampedRadius < this._maxRadius - 1e-4
+	}
+
 	_setCinematicDrift(
 		enabled: boolean,
 		opts?: { amplitudeTheta?: number; amplitudePhi?: number; speed?: number },

@@ -65,6 +65,13 @@ export namespace Book3D {
 		visible: boolean
 	}
 
+	export interface CameraPose {
+		target: { x: number; y: number; z: number }
+		radius: number
+		phi: number
+		theta: number
+	}
+
 	export interface Controller {
 		readonly ready: Promise<void>
 		goto: (pageIdx: number, opts?: FlipOptions) => Promise<void>
@@ -76,6 +83,18 @@ export namespace Book3D {
 		flyToView: (imageId: string, view: Camera.View, opts?: CameraFlyOptions) => Promise<void>
 		flyToFullView: (opts?: Camera.AnimationOptions) => Promise<void>
 		flyToPose: (opts: PoseOptions) => Promise<void>
+		/** Resolve the exact resting, viewport-clamped 3D camera pose for a view on any page without moving the camera. */
+		resolveViewPose: (
+			imageId: string,
+			view: Camera.View,
+			opts?: Omit<CameraFlyOptions, 'duration'>,
+		) => CameraPose | null
+		/** Resolve the viewport-clamped full-spread 3D camera pose without moving the camera. */
+		getFullSpreadPose: (opts?: Omit<PoseOptions, 'duration'>) => CameraPose | null
+		/** Read the current live 3D camera pose. */
+		getCameraPose: () => CameraPose | null
+		/** Apply a continuous 3D camera pose immediately (for external spline/timeline camera drivers). */
+		setCameraPose: (pose: CameraPose) => void
 		setLighting: (preset: string, opts?: LightingOptions) => void
 		setFlipSpeed: (speed: number) => void
 		setArcPeak: (peak: number) => void

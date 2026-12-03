@@ -344,10 +344,38 @@ export class BookViewer {
 		this.#requestFrame()
 	}
 
-	/** Smoothly flies the 3D book camera to frame a normalized viewport `[x, y, w, h]` on `imageId`. */
-	flyToView(imageId: string, view: Models.Camera.View, opts?: Models.Book3D.CameraFlyOptions): Promise<void> {
+	/**
+	 * Computes the flat resting world-space position of `(u, v)` on `imageId` as it lies on its open spread
+	 * (works even before that page has finished flipping, enabling continuous multi-spread camera splines).
+	 */
+	#resolveRestingPagePoint(imageId: string, u: number, v: number): Vec3 | null {
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
+		}
+		const { pageIndex, side } = loc
+		const mesh = this.#meshes[pageIndex]
+		const reg = this.#textureRegion(pageIndex, side)
+		const gu = reg ? reg.uMin + u * reg.fU : u
+		const gv = reg ? reg.vMin + v * reg.fV : v
+		// Front (side 0) lies flat on the right (+X); back (side 1) flips 180° around the spine onto the left (-X).
+		const wx = side === 0 ? gu * mesh._paperWidth : -(1 - gu) * mesh._paperWidth
+		const wz = (gv - 0.5) * mesh._paperHeight
+		return new Vec3(wx, 0, wz)
+	}
+
+	/**
+	 * Resolves the exact viewport-clamped resting 3D camera pose for a normalized rect `view` on `imageId`
+	 * without moving the camera. Uses live mesh geometry if the page is currently settled flat on screen,
+	 * and resting spread geometry otherwise so upcoming spreads can be planned seamlessly ahead of page flips.
+	 */
+	resolveViewPose(
+		imageId: string,
+		view: Models.Camera.View,
+		opts?: Omit<Models.Book3D.CameraFlyOptions, 'duration'>,
+	): Models.Book3D.CameraPose | null {
 		if (this.#stopped || this.#camera === undefined || this.#renderer === undefined || view.length < 4) {
-			return Promise.resolve()
+			return null
 		}
 		const x0 = Math.max(0, Math.min(1, view[0]))
 		const y0 = Math.max(0, Math.min(1, view[1]))
@@ -356,17 +384,40 @@ export class BookViewer {
 		const cu = (x0 + x1) / 2
 		const cv = (y0 + y1) / 2
 
-		const centerCtx = this.#resolveTextureContext(imageId, cu, cv)
-		const tlCtx = this.#resolveTextureContext(imageId, x0, y0)
-		const trCtx = this.#resolveTextureContext(imageId, x1, y0)
-		const blCtx = this.#resolveTextureContext(imageId, x0, y1)
-		const brCtx = this.#resolveTextureContext(imageId, x1, y1)
-		if (!centerCtx || !tlCtx || !trCtx || !blCtx || !brCtx) {
-			return Promise.resolve()
+		const loc = this.#lookupImagePage(imageId)
+		if (!loc) {
+			return null
 		}
+		const progress = this.#flipAnimator === undefined ? 0 : this.#flipAnimator._getPageProgress(loc.pageIndex)
+		const isSettled = loc.side === 0 ? progress < 0.02 : progress > 0.98
+		const isVisibleSpread =
+			loc.side === 0 ? loc.pageIndex === this.#currentPage : loc.pageIndex === this.#currentPage - 1
 
-		const center = centerCtx.result._point
-		const corners = [tlCtx.result._point, trCtx.result._point, blCtx.result._point, brCtx.result._point]
+		let center: Vec3 | null = null
+		let corners: Vec3[] | null = null
+		if (isSettled && isVisibleSpread) {
+			const centerCtx = this.#resolveTextureContext(imageId, cu, cv)
+			const tlCtx = this.#resolveTextureContext(imageId, x0, y0)
+			const trCtx = this.#resolveTextureContext(imageId, x1, y0)
+			const blCtx = this.#resolveTextureContext(imageId, x0, y1)
+			const brCtx = this.#resolveTextureContext(imageId, x1, y1)
+			if (centerCtx && tlCtx && trCtx && blCtx && brCtx) {
+				center = centerCtx.result._point
+				corners = [tlCtx.result._point, trCtx.result._point, blCtx.result._point, brCtx.result._point]
+			}
+		}
+		if (!center || !corners) {
+			const c = this.#resolveRestingPagePoint(imageId, cu, cv)
+			const tl = this.#resolveRestingPagePoint(imageId, x0, y0)
+			const tr = this.#resolveRestingPagePoint(imageId, x1, y0)
+			const bl = this.#resolveRestingPagePoint(imageId, x0, y1)
+			const br = this.#resolveRestingPagePoint(imageId, x1, y1)
+			if (!c || !tl || !tr || !bl || !br) {
+				return null
+			}
+			center = c
+			corners = [tl, tr, bl, br]
+		}
 
 		// Measure viewport extents along the camera's target horizontal (right) and vertical (upXZ) axes
 		// so framing stays accurate even when the book is rotated or orbited.
@@ -411,8 +462,6 @@ export class BookViewer {
 		const range = Math.max(1e-4, this.#camera._maxRadius - this.#camera._minRadius)
 		const zoomRatio = Math.max(0, Math.min(1, 1 - (radius - this.#camera._minRadius) / range))
 		const targetPhi = opts?.phi ?? DEFAULT_CAMERA_PHI + zoomRatio * (Math.PI * 0.49 - DEFAULT_CAMERA_PHI)
-		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.65
-		const manualZoom = radius < this.#camera._maxRadius - 1e-4
 
 		const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT
 		const clampedTarget = this.#camera._clampTargetForPose(
@@ -426,8 +475,87 @@ export class BookViewer {
 			margin,
 		)
 
+		return {
+			target: { x: clampedTarget._x, y: clampedTarget._y, z: clampedTarget._z },
+			radius,
+			phi: targetPhi,
+			theta,
+		}
+	}
+
+	/** Resolves the viewport-clamped full-spread camera pose without moving the camera. */
+	getFullSpreadPose(opts?: Omit<Models.Book3D.PoseOptions, 'duration'>): Models.Book3D.CameraPose | null {
+		if (this.#stopped || this.#camera === undefined || this.#renderer === undefined) {
+			return null
+		}
+		const radiusScale = opts?.radiusScale ?? 1
+		const radius = Math.max(
+			this.#camera._minRadius,
+			Math.min(this.#camera._maxRadius, this.#camera._maxRadius * radiusScale),
+		)
+		const phi = opts?.phi ?? DEFAULT_CAMERA_PHI
+		const theta = opts?.theta ?? 0
+		const canvasSize = this.#renderer._getCanvasSize()
+		const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT
+		const clampedTarget = this.#camera._clampTargetForPose(
+			new Vec3(0, 0, 0),
+			radius,
+			phi,
+			theta,
+			(vp) => this.#renderer._getBoundingBoxScreenBounds(vp),
+			canvasSize.width,
+			canvasSize.height,
+			margin,
+		)
+		return {
+			target: { x: clampedTarget._x, y: clampedTarget._y, z: clampedTarget._z },
+			radius,
+			phi,
+			theta,
+		}
+	}
+
+	/** Reads the live 3D camera pose. */
+	getCameraPose(): Models.Book3D.CameraPose | null {
+		if (this.#stopped || this.#camera === undefined) {
+			return null
+		}
+		return this.#camera._getPose()
+	}
+
+	/** Applies an immediate 3D camera pose (for continuous external spline/timeline camera drivers). */
+	setCameraPose(pose: Models.Book3D.CameraPose): void {
+		if (this.#stopped || this.#camera === undefined) {
+			return
+		}
 		this.#flushZoomOutWaiters()
-		this.#camera._flyTo(clampedTarget, radius, targetPhi, durationSec, manualZoom, opts?.theta)
+		this.#camera._setPoseImmediate(
+			new Vec3(pose.target.x, pose.target.y, pose.target.z),
+			pose.radius,
+			pose.phi,
+			pose.theta,
+		)
+		this.#requestFrame()
+	}
+
+	/** Smoothly flies the 3D book camera to frame a normalized viewport `[x, y, w, h]` on `imageId`. */
+	flyToView(imageId: string, view: Models.Camera.View, opts?: Models.Book3D.CameraFlyOptions): Promise<void> {
+		const pose = this.resolveViewPose(imageId, view, opts)
+		if (!pose || this.#camera === undefined) {
+			return Promise.resolve()
+		}
+		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.65
+		const manualZoom = pose.radius < this.#camera._maxRadius - 1e-4
+
+		this.#flushZoomOutWaiters()
+		this.#camera._flyTo(
+			new Vec3(pose.target.x, pose.target.y, pose.target.z),
+			pose.radius,
+			pose.phi,
+			durationSec,
+			manualZoom,
+			opts?.theta,
+		)
 		this.#requestFrame()
 		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
 	}
@@ -663,6 +791,12 @@ export class BookViewer {
 			flyToView: (imageId, view, opts) => this.flyToView(imageId, view, opts),
 			flyToFullView: (opts) => this.flyToFullView(opts),
 			flyToPose: (opts) => this.flyToPose(opts),
+			resolveViewPose: (imageId, view, opts) => this.resolveViewPose(imageId, view, opts),
+			getFullSpreadPose: (opts) => this.getFullSpreadPose(opts),
+			getCameraPose: () => this.getCameraPose(),
+			setCameraPose: (pose) => {
+				this.setCameraPose(pose)
+			},
 			setLighting: (preset, opts) => {
 				this.setLightingPreset(preset, opts)
 			},

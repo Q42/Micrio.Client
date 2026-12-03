@@ -68,4 +68,30 @@ describe('Book3D cinematic primitives', () => {
 		cam._rotate(10, 0)
 		expect(cam._isDriftEnabled()).toBe(false)
 	})
+
+	it('OrbitCamera _setPoseImmediate and _getPose sync live camera state cleanly', () => {
+		const cam = new OrbitCamera()
+		cam._setCanvasSize(1280, 720)
+		cam._panBoundsMin = new Vec3(-1, -0.5, -0.7)
+		cam._panBoundsMax = new Vec3(1, 0.5, 0.7)
+		cam._initContainRadius({ minX: -1, maxX: 1, minZ: -0.7, maxZ: 0.7 }, 24)
+
+		// Start a flight, then override immediately via spline pose driver
+		cam._flyTo(new Vec3(0.5, 0, 0.2), 1, 1.3, 1, true, 0.2)
+		expect(cam._isFlying()).toBe(true)
+
+		cam._setPoseImmediate(new Vec3(0.35, 0, -0.15), 1.4, 1.25, -0.04)
+		expect(cam._isFlying()).toBe(false)
+		expect(cam._manualZoomActive).toBe(true)
+		const pose = cam._getPose()
+		expect(pose.target.x).toBeCloseTo(0.35, 5)
+		expect(pose.target.z).toBeCloseTo(-0.15, 5)
+		expect(pose.radius).toBeCloseTo(1.4, 5)
+		expect(pose.phi).toBeCloseTo(1.25, 5)
+		expect(pose.theta).toBeCloseTo(-0.04, 5)
+
+		// Subsequent _update should hold steady without damping away
+		cam._update(1 / 60)
+		expect(cam._getPose().target.x).toBeCloseTo(0.35, 5)
+	})
 })
