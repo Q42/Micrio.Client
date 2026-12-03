@@ -316,4 +316,15 @@ describe('IIIFTextureManager', () => {
 		expect(refetched).toHaveLength(2)
 		expect(refetched.every((u) => u.endsWith('/full/!512,/0/default.webp'))).toBe(true)
 	})
+
+	it('preloads the closed back-cover spread at index pageCount for even-image books', async () => {
+		// 4 images → 2 physical sheets, 3 spreads: [0], [1, 2], [3]
+		const { images } = book(2)
+		manager._init(images, 2, [[0], [1, 2], [3]])
+		manager._onFrame(0, 2, 2.2)
+		manager._onFrame(500, 2, 2.2)
+		await vi.waitFor(() => {
+			expect(requested.some((u) => u.includes('/IIIF3/'))).toBe(true)
+		})
+	})
 })

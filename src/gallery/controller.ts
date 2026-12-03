@@ -617,8 +617,7 @@ export class Gallery {
 	 *  For spread albums, cover pages are single-image pages and remaining images
 	 *  are paired into spreads. For regular albums each image is its own page.
 	 *  A book3d album uses the book's own layout, so the album and the viewer
-	 *  agree on the page count (otherwise the gallery's extra page can never be
-	 *  displayed: `BookViewer.goto` clamps it away). */
+	 *  agree on the spread count (front cover, interior spreads, and back cover). */
 	_getPageLayout(): { pages: number[][]; numPages: number } {
 		let pages: number[][]
 

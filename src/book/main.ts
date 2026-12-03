@@ -130,7 +130,10 @@ export class BookViewer {
 	/** Waiters for an in-flight `flyToFullView()` zoom-out animation. */
 	#zoomOutWaiters: { resolve: () => void; timeout: ReturnType<typeof setTimeout> }[] = []
 
+	/** Number of physical page meshes (`ceil(images.length / 2)`). */
 	#pageCount = 0
+	/** Number of navigable spreads (`pageIdxes.length`: includes the closed back cover for even image counts). */
+	#spreadCount = 0
 	#pageAspects: Float32Array = new Float32Array(0)
 	#progressScratch: Float32Array = new Float32Array(0)
 
@@ -250,12 +253,12 @@ export class BookViewer {
 			return
 		}
 		this.#flipAnimator._cancelDrag(idx, this.#meshes[idx])
-		this.#selectedPage = this.#currentPage
+		this.#selectedPage = Math.min(this.#currentPage, this.#pageCount - 1)
 	}
 
 	goto(pageIdx: number, opts?: Models.Book3D.FlipOptions): Promise<void> {
 		this.#cancelDrag()
-		const idx = Math.max(0, Math.min(this.#pageCount - 1, pageIdx))
+		const idx = Math.max(0, Math.min(this.#spreadCount - 1, pageIdx))
 		if (idx === this.#currentPage) {
 			return Promise.resolve()
 		}
@@ -267,7 +270,7 @@ export class BookViewer {
 			Frame.cancel(this.#gotoStep)
 			this.#gotoStep = undefined
 		}
-		this.#gotoMachine.send({ type: 'goto', target: idx, current: this.#currentPage, pageCount: this.#pageCount })
+		this.#gotoMachine.send({ type: 'goto', target: idx, current: this.#currentPage, pageCount: this.#spreadCount })
 		const { runId } = this.#gotoMachine.$state
 
 		const flipSpeed = opts?.flipSpeed ?? this.#flipAnimator?._flipSpeed ?? 0.6
@@ -1152,7 +1155,7 @@ export class BookViewer {
 
 	#gotoInstant(pageIdx: number): void {
 		this.#currentPage = pageIdx
-		this.#selectedPage = pageIdx
+		this.#selectedPage = Math.min(pageIdx, this.#pageCount - 1)
 
 		const progress = new Float32Array(this.#pageCount)
 		for (let pi = 0; pi < this.#pageCount; pi++) {
@@ -1196,7 +1199,7 @@ export class BookViewer {
 	}
 
 	_getPageCount(): number {
-		return this.#pageCount
+		return this.#spreadCount
 	}
 
 	/**
@@ -1273,7 +1276,7 @@ export class BookViewer {
 
 	_nextPage(grabRow?: number, opts?: Models.Book3D.FlipOptions): void {
 		this.#cancelDrag()
-		if (this.#flipAnimator !== undefined && this.#currentPage < this.#pageCount - 1) {
+		if (this.#flipAnimator !== undefined && this.#currentPage < this.#spreadCount - 1) {
 			this.#inputHandler._operation = 'none'
 			this.#selectedPage = this.#currentPage
 			const useGrabRow = grabRow ?? this.#inputHandler._lastClickGrabRow ?? undefined
@@ -1330,6 +1333,7 @@ export class BookViewer {
 
 		const { pageCnt, pageIdxes, totalImagePages, aspectsForInit, frontAspects, backAspects, avgAspect } =
 			computePageLayout(images)
+		this.#spreadCount = pageIdxes.length
 		this.#images = images
 		this.#imageIndexById.clear()
 		for (let i = 0; i < images.length; i++) {
@@ -1353,7 +1357,7 @@ export class BookViewer {
 
 		const startPageIdx = options._startPageIdx
 		if (startPageIdx !== undefined && startPageIdx > 0 && startPageIdx < totalImagePages) {
-			const pageIdx = Math.min(Math.ceil(startPageIdx / 2), this.#pageCount - 1)
+			const pageIdx = Math.min(Math.ceil(startPageIdx / 2), this.#spreadCount - 1)
 			this.#gotoInstant(pageIdx)
 		}
 
@@ -1704,7 +1708,7 @@ export class BookViewer {
 			const crossedToLeft = startedOnRight && progress > 0.5
 			const crossedToRight = startedOnLeft && progress < 0.5
 
-			if (crossedToLeft && dragPageIndex === this.#currentPage && this.#currentPage < this.#pageCount - 1) {
+			if (crossedToLeft && dragPageIndex === this.#currentPage && this.#currentPage < this.#spreadCount - 1) {
 				this.#flipAnimator._endDrag(dragPageIndex, 1)
 				this.#currentPage++
 				this.#onPageChange?.(this.#currentPage)
@@ -1817,9 +1821,9 @@ export class BookViewer {
 			return null
 		}
 		// Only the top-most turnable page on either side of the current spread may be dragged:
-		// - right side: `#currentPage`, except the final page which has no next spread
+		// - right side: `#currentPage`, when another spread (including the closed back cover) follows
 		// - left side: `#currentPage - 1`, when open past the front cover
-		const canDragRight = hit.pageIndex === this.#currentPage && this.#currentPage < this.#pageCount - 1
+		const canDragRight = hit.pageIndex === this.#currentPage && this.#currentPage < this.#spreadCount - 1
 		const canDragLeft = hit.pageIndex === this.#currentPage - 1 && this.#currentPage > 0
 		return canDragRight || canDragLeft ? hit : null
 	}
@@ -1839,6 +1843,9 @@ export class BookViewer {
 		const drawn: { id: string; pageIndex: number; side: 0 | 1 }[] = []
 		const seen = new Set<string>()
 		const push = (pageIndex: number, side: 0 | 1): void => {
+			if (pageIndex < 0 || pageIndex >= this.#pageCount) {
+				return
+			}
 			const img = this.#images[pageIndex * 2 + side]
 			if (img !== undefined && !seen.has(img.id)) {
 				seen.add(img.id)

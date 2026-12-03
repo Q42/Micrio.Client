@@ -77,14 +77,16 @@ describe('BookViewer — startup page', () => {
 		negative.destroy()
 	})
 
-	it('maps a start image index onto its page', async () => {
+	it('maps a start image index onto its page, including the closed back cover', async () => {
 		const images = [bookImage('a'), bookImage('b'), bookImage('c'), bookImage('d')]
-		// Image 3 lives on page ceil(3/2) = 2
+		// Image 3 is the closed back cover on spread ceil(3/2) = 2
 		const book = await mountBook({ images: [...images], _startPageIdx: 3 })
-		expect(book.viewer._getCurrentPage()).toBe(1)
+		expect(book.viewer._getCurrentPage()).toBe(2)
+		book.steps(2)
+		expect(book.lastDraw().map((d) => d.id)).toEqual(['d'])
 		book.destroy()
 
-		// Image 2 is the back of page 1
+		// Image 2 is the front of sheet 1 (spread 1: [1, 2])
 		const onPageOne = await mountBook({ images: [...images], _startPageIdx: 2 })
 		expect(onPageOne.viewer._getCurrentPage()).toBe(1)
 		onPageOne.destroy()
@@ -92,11 +94,29 @@ describe('BookViewer — startup page', () => {
 })
 
 describe('BookViewer — page turning', () => {
-	it('turns forward and backward through the book', async () => {
+	it('turns forward and backward through the book, including closing onto the back cover', async () => {
 		const book = await mountBook({ images: [bookImage('a'), bookImage('b'), bookImage('c'), bookImage('d')] })
-		expect(book.viewer._getPageCount()).toBe(2)
+		expect(book.viewer._getPageCount()).toBe(3)
 
 		book.viewer._nextPage()
+		expect(book.viewer._getCurrentPage()).toBe(1)
+		expect(book.pages.at(-1)).toBe(1)
+
+		// Closing the back hardcover reveals the final image ('d')
+		book.viewer._nextPage()
+		expect(book.viewer._getCurrentPage()).toBe(2)
+		expect(book.pages.at(-1)).toBe(2)
+		book.steps(90)
+		expect(book.lastDraw().map((d) => d.id)).toEqual(['d'])
+
+		// Cannot turn past the closed back cover
+		book.pages.length = 0
+		book.viewer._nextPage()
+		expect(book.viewer._getCurrentPage()).toBe(2)
+		expect(book.pages).toEqual([])
+
+		// Can re-open from the closed back cover
+		book.viewer._prevPage()
 		expect(book.viewer._getCurrentPage()).toBe(1)
 		expect(book.pages.at(-1)).toBe(1)
 
@@ -108,16 +128,14 @@ describe('BookViewer — page turning', () => {
 
 	it('refuses to turn before the first page', async () => {
 		const book = await mountBook({ images: [bookImage('a'), bookImage('b'), bookImage('c'), bookImage('d')] })
-		expect(book.viewer._getPageCount()).toBe(2)
+		expect(book.viewer._getPageCount()).toBe(3)
 		book.viewer._prevPage()
 		expect(book.viewer._getCurrentPage()).toBe(0)
 		book.destroy()
 	})
 
-	it('refuses to turn past its only page in a one-page book', async () => {
-		// `#pageCount` is a count, not a last index: guarding `_nextPage` with
-		// `#currentPage < #pageCount` let a one-page book land on page 1
-		const book = await mountBook({ images: [bookImage('a'), bookImage('b')] })
+	it('refuses to turn past its only page in a one-image book', async () => {
+		const book = await mountBook({ images: [bookImage('a')] })
 		expect(book.viewer._getPageCount()).toBe(1)
 		book.pages.length = 0
 		book.viewer._nextPage()
@@ -144,18 +162,19 @@ describe('BookViewer — goto', () => {
 		book.destroy()
 	})
 
-	it('clamps the target to the last page and resolves when it has settled', async () => {
+	it('clamps the target to the last page (closed back cover) and resolves when it has settled', async () => {
 		const book = await mountBook({
 			images: [bookImage('a'), bookImage('b'), bookImage('c'), bookImage('d'), bookImage('e'), bookImage('f')],
 		})
-		expect(book.viewer._getPageCount()).toBe(3)
+		expect(book.viewer._getPageCount()).toBe(4)
 
 		let resolved = false
 		const pending = book.viewer.goto(99).then(() => {
 			resolved = true
 		})
 		const { frames, settled } = await book.settle(() => resolved)
-		expect(book.viewer._getCurrentPage()).toBe(2)
+		expect(book.viewer._getCurrentPage()).toBe(3)
+		expect(book.lastDraw().map((d) => d.id)).toEqual(['f'])
 		// Settled by the cascade, not by goto()'s 3s fallback
 		expect(settled).toBe(true)
 		expect(frames).toBeLessThan(200)
@@ -169,9 +188,9 @@ describe('BookViewer — goto', () => {
 		// without stepping frames (see `settle` in the harness).
 		const book = await mountBook({
 			images: [bookImage('a'), bookImage('b'), bookImage('c'), bookImage('d'), bookImage('e'), bookImage('f')],
-			_startPageIdx: 4,
+			_startPageIdx: 5,
 		})
-		expect(book.viewer._getCurrentPage()).toBe(2)
+		expect(book.viewer._getCurrentPage()).toBe(3)
 
 		let resolved = false
 		const pending = book.viewer.goto(0).then(() => {
@@ -188,16 +207,16 @@ describe('BookViewer — goto', () => {
 	it('starts a long jump closer together instead of one page per frame', async () => {
 		const images = Array.from({ length: 24 }, (_, i) => bookImage(`p${i}`))
 		const book = await mountBook({ images })
-		expect(book.viewer._getPageCount()).toBe(12)
+		expect(book.viewer._getPageCount()).toBe(13)
 
 		let resolved = false
-		const pending = book.viewer.goto(11).then(() => {
+		const pending = book.viewer.goto(12).then(() => {
 			resolved = true
 		})
 		// Three pages on the immediate step, three per frame, then one per frame for
 		// the final four: a one-page-per-frame cascade is still on page 6 after this.
-		book.steps(5)
-		expect(book.viewer._getCurrentPage()).toBe(11)
+		book.steps(6)
+		expect(book.viewer._getCurrentPage()).toBe(12)
 
 		const { frames, settled } = await book.settle(() => resolved)
 		expect(settled).toBe(true)
@@ -465,7 +484,7 @@ describe('BookViewer — texture loading', () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 		const book = await mountBook({ images: [bookImage('missing-a'), bookImage('missing-b')], _noArchive: true })
 		expect(warn).toHaveBeenCalled()
-		expect(book.viewer._getPageCount()).toBe(1)
+		expect(book.viewer._getPageCount()).toBe(2)
 		book.destroy()
 	})
 

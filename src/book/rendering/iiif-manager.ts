@@ -180,7 +180,7 @@ export class IIIFTextureManager {
 		const imgIdx = p * 2 + side
 		for (let offset = -IIIF_PRELOAD_DISTANCE; offset <= IIIF_PRELOAD_DISTANCE; offset++) {
 			const cp = spreadCenter + offset
-			if (cp < 0 || cp >= this.#pageCount) {
+			if (cp < 0 || cp >= this.#pageIdxes.length) {
 				continue
 			}
 			if (this.#pageIdxes[cp].includes(imgIdx)) {

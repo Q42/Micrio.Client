@@ -369,6 +369,9 @@ export class PageFlipAnimator {
 			const tempArc = new Vec3()
 			const finished = this.#advanceAnim(dtClamped, slot, mesh, tempArc)
 			if (finished) {
+				if (this._hardCoverPages.has(pi)) {
+					this.#applyRigidRotation(mesh, slot)
+				}
 				this.#releaseDriven(mesh, slot)
 				// The page has just landed; drop most of the velocity it built up while
 				// turning so the stack settles instead of springing back for half a second.

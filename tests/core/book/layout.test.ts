@@ -11,11 +11,11 @@ const images = (n: number, size: (i: number) => [number, number] = () => [800, 6
 	Array.from({ length: n }, (_, i) => info(...size(i)))
 
 describe('computePageLayout — page pairing', () => {
-	it('pairs from index 0: the first page is the front cover alone, then [1,2], [3,4], …', () => {
+	it('pairs from index 0: front cover alone, interior spreads [1,2], [3,4], …, and back cover alone for even counts', () => {
 		// 5 images → [0], [1,2], [3,4]
 		expect(computePageLayout(images(5)).pageIdxes).toEqual([[0], [1, 2], [3, 4]])
-		// 4 images → [0], [1,2] — the fourth image is the back of page 1
-		expect(computePageLayout(images(4)).pageIdxes).toEqual([[0], [1, 2]])
+		// 4 images → [0], [1,2], [3] — image 3 is the closed back cover on the back of sheet 1
+		expect(computePageLayout(images(4)).pageIdxes).toEqual([[0], [1, 2], [3]])
 		// 3 images → [0], [1,2]
 		expect(computePageLayout(images(3)).pageIdxes).toEqual([[0], [1, 2]])
 	})
@@ -23,7 +23,8 @@ describe('computePageLayout — page pairing', () => {
 	it('handles the degenerate one- and two-image books', () => {
 		expect(computePageLayout(images(1)).pageCnt).toBe(1)
 		expect(computePageLayout(images(1)).pageIdxes).toEqual([[0]])
-		expect(computePageLayout(images(2)).pageIdxes).toEqual([[0]])
+		expect(computePageLayout(images(2)).pageCnt).toBe(1)
+		expect(computePageLayout(images(2)).pageIdxes).toEqual([[0], [1]])
 		// An empty book still produces a layout; page 0 has no front image
 		const empty = computePageLayout([])
 		expect(empty.pageCnt).toBe(0)
@@ -31,12 +32,12 @@ describe('computePageLayout — page pairing', () => {
 		expect(empty.totalImagePages).toBe(0)
 	})
 
-	it('reports pageCnt as ceil(images / 2) and totalImagePages as the image count', () => {
+	it('reports pageCnt as ceil(images / 2), totalImagePages as the image count, and spread count as floor(images / 2) + 1', () => {
 		for (const n of [1, 2, 3, 4, 5, 9, 10]) {
 			const layout = computePageLayout(images(n))
 			expect(layout.pageCnt).toBe(Math.ceil(n / 2))
 			expect(layout.totalImagePages).toBe(n)
-			expect(layout.pageIdxes).toHaveLength(layout.pageCnt)
+			expect(layout.pageIdxes).toHaveLength(Math.floor(n / 2) + 1)
 			expect(layout.frontAspects).toHaveLength(layout.pageCnt)
 			expect(layout.backAspects).toHaveLength(layout.pageCnt)
 		}
