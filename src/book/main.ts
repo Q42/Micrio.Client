@@ -414,8 +414,20 @@ export class BookViewer {
 		const durationSec = opts?.duration !== undefined && opts.duration >= 0 ? opts.duration / 1000 : 0.65
 		const manualZoom = radius < this.#camera._maxRadius - 1e-4
 
+		const margin = Math.min(canvasSize.width, canvasSize.height) * VIEWPORT_MARGIN_PCT
+		const clampedTarget = this.#camera._clampTargetForPose(
+			center,
+			radius,
+			targetPhi,
+			theta,
+			(vp) => this.#renderer._getBoundingBoxScreenBounds(vp),
+			canvasSize.width,
+			canvasSize.height,
+			margin,
+		)
+
 		this.#flushZoomOutWaiters()
-		this.#camera._flyTo(center, radius, targetPhi, durationSec, manualZoom, opts?.theta)
+		this.#camera._flyTo(clampedTarget, radius, targetPhi, durationSec, manualZoom, opts?.theta)
 		this.#requestFrame()
 		return this.#awaitFlight(Math.max(1500, durationSec * 1000 + 800))
 	}

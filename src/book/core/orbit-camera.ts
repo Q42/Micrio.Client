@@ -102,6 +102,7 @@ export class OrbitCamera {
 		endTarget: Vec3
 		elapsed: number
 		duration: number
+		easeOut: boolean
 	} | null = null
 
 	/** Subtle continuous sinusoidal camera drift for cinematic storytelling playback. */
@@ -253,6 +254,7 @@ export class OrbitCamera {
 			return
 		}
 
+		const wasFlying = this.#flight !== null
 		this.#flight = {
 			startTheta: this._theta,
 			endTheta,
@@ -265,6 +267,7 @@ export class OrbitCamera {
 			endTarget,
 			elapsed: 0,
 			duration,
+			easeOut: wasFlying,
 		}
 	}
 
@@ -293,8 +296,13 @@ export class OrbitCamera {
 			const f = this.#flight
 			f.elapsed += dt
 			const p = Math.min(1, f.elapsed / Math.max(1e-4, f.duration))
-			// Smooth cubic ease-in-out
-			const e = p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2
+			// Smooth cubic ease-out when retargeting mid-flight (e.g. live slider scrub), ease-in-out from rest
+			let e: number
+			if (f.easeOut) {
+				e = 1 - (1 - p) ** 3
+			} else {
+				e = p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2
+			}
 			this._phi = f.startPhi + (f.endPhi - f.startPhi) * e
 			this._radius = f.startRadius + (f.endRadius - f.startRadius) * e
 			this._target._x = f.startTarget._x + (f.endTarget._x - f.startTarget._x) * e
@@ -641,5 +649,89 @@ export class OrbitCamera {
 			this.#restTarget._copy(this.#targetTarget)
 			this.#restRadius = this._maxRadius
 		}
+	}
+
+	/**
+	 * Pre-clamps a destination flight target against the exact viewport bounds at `(radius, phi, theta)`
+	 * so `flyToView` glides directly to the settled resting position without overshooting and snapping back.
+	 */
+	_clampTargetForPose(
+		target: Vec3,
+		radius: number,
+		phi: number,
+		theta: number,
+		getScreenBounds: (viewProj: Mat4) => { minX: number; maxX: number; minY: number; maxY: number } | null,
+		viewportW: number,
+		viewportH: number,
+		margin: number,
+	): Vec3 {
+		const out = target._clone()
+		if (viewportW <= 0 || viewportH <= 0) {
+			return out
+		}
+		const savedTarget = this._target._clone()
+		const savedRadius = this._radius
+		const savedPhi = this._phi
+		const savedTheta = this._theta
+		const savedDrift = this.#driftEnabled
+		const clampedRadius = Math.max(this._minRadius, Math.min(this._maxRadius, radius))
+		const clampedPhi = Math.max(0.08, Math.min(Math.PI * 0.495, phi))
+		const aspect = viewportW / Math.max(1, viewportH)
+		const limitW = viewportW - 2 * margin
+		const limitH = viewportH - 2 * margin
+		const px = (2 * clampedRadius * Math.tan(this._fov / 2)) / Math.max(1, this.#canvasH)
+
+		try {
+			this._radius = clampedRadius
+			this._phi = clampedPhi
+			this._theta = theta
+			this.#driftEnabled = false
+			for (let iter = 0; iter < 3; iter++) {
+				if (this._panBoundsMin && this._panBoundsMax) {
+					out._x = Math.max(this._panBoundsMin._x, Math.min(this._panBoundsMax._x, out._x))
+					out._y = Math.max(this._panBoundsMin._y, Math.min(this._panBoundsMax._y, out._y))
+					out._z = Math.max(this._panBoundsMin._z, Math.min(this._panBoundsMax._z, out._z))
+				}
+				this._target._copy(out)
+				const sb = getScreenBounds(this._getViewProjectionMatrix(aspect))
+				if (!sb) {
+					break
+				}
+				const boxW = sb.maxX - sb.minX
+				const boxH = sb.maxY - sb.minY
+				let rightPx = 0
+				let upPx = 0
+				if (boxW <= limitW) {
+					rightPx = (sb.minX + sb.maxX) / 2 - viewportW / 2
+				} else if (sb.minX > margin) {
+					rightPx = sb.minX - margin
+				} else if (sb.maxX < viewportW - margin) {
+					rightPx = sb.maxX - (viewportW - margin)
+				}
+				if (boxH <= limitH) {
+					upPx = viewportH / 2 - (sb.minY + sb.maxY) / 2
+				} else if (sb.minY > margin) {
+					upPx = margin - sb.minY
+				} else if (sb.maxY < viewportH - margin) {
+					upPx = viewportH - margin - sb.maxY
+				}
+				if (Math.abs(rightPx) < 0.25 && Math.abs(upPx) < 0.25) {
+					break
+				}
+				const { right, up } = this.#computeBasis()
+				const dRight = rightPx * px
+				const dUp = upPx * px
+				out._x += right._x * dRight + up._x * dUp
+				out._y += right._y * dRight + up._y * dUp
+				out._z += right._z * dRight + up._z * dUp
+			}
+		} finally {
+			this._target._copy(savedTarget)
+			this._radius = savedRadius
+			this._phi = savedPhi
+			this._theta = savedTheta
+			this.#driftEnabled = savedDrift
+		}
+		return out
 	}
 }
