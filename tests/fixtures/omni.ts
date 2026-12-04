@@ -63,6 +63,8 @@ export interface OmniOptions {
 	tours?: Models.ImageData.VideoTour[]
 	/** Extra image settings, merged under `omni`. */
 	settings?: Partial<Models.ImageInfo.Settings>
+	/** Extra attributes set on the `<micr-io>` element before mounting. */
+	attrs?: Record<string, string>
 }
 
 export interface OmniFixture {
@@ -141,7 +143,7 @@ export async function openOmni(opts: OmniOptions = {}): Promise<OpenOmni> {
 	mockJson(/bundle\.json/, fixture.bundle)
 	stubArchiveXhr(fixture.mdp)
 
-	const viewer = mountViewer({ id: fixture.id }, 'width: 800px; height: 600px; display: block;')
+	const viewer = mountViewer({ id: fixture.id, ...opts.attrs }, 'width: 800px; height: 600px; display: block;')
 	mountedViewers.push(viewer)
 
 	await waitFor(() => viewer.el.$current?.omni !== undefined, 6000, 'the omni UI')

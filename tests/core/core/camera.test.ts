@@ -61,7 +61,9 @@ function canvas(overrides: Loose = {}): TileCanvas {
 	// `View` would drag the whole canvas/engine graph in for one Float64Array.
 	const base: Loose = {
 		is360: false,
-		view: { arr: new Float64Array([0.5, 0.5, 1, 1]), _setLimit: fn() },
+		el: { left: 0, top: 0, width: 800, height: 600 },
+		main: { el: { ratio: 1 } },
+		view: { arr: new Float64Array([0.5, 0.5, 1, 1]), _setLimit: fn(), _changed: false },
 		camera: {
 			_coverScale: 0.5,
 			_minScale: 0.25,
@@ -85,6 +87,7 @@ function canvas(overrides: Loose = {}): TileCanvas {
 			_getCoo: fnOf(() => coordinates(0.1, 0.2, 0.3, 0.4)),
 			_getXYZ: fnOf(() => coordinates(2, 3, 4, 5)),
 			_setLimits: fn(),
+			setRotationY: fn(),
 		},
 		_setView: fn(),
 		_setArea: fn(),
@@ -114,6 +117,8 @@ function image(overrides: Loose = {}): MicrioImage {
 			ready: true,
 			render: fn(),
 			micrio: {
+				offsetWidth: 800,
+				offsetHeight: 600,
 				canvas: { viewport: { width: 800, height: 600 } },
 				getBoundingClientRect: () => ({ left: 10, top: 20 }),
 				state: { _touch: fn() },
@@ -757,5 +762,213 @@ describe('Camera animation tails that only a running animation reaches', () => {
 		expect(camera._aniDone).toBeTypeOf('function')
 		camera._aniAbort?.()
 		await expect(z).rejects.toBeUndefined()
+	})
+
+	it('swallows aborted animations on zoomIn and zoomOut', async () => {
+		const { camera } = bound({ camera: { _zoom: fnOf(() => 250) } })
+		const zIn = camera.zoomIn(1, 250)
+		camera._aniAbort?.()
+		await expect(zIn).resolves.toBeUndefined()
+
+		const zOut = camera.zoomOut(1, 250)
+		camera._aniAbort?.()
+		await expect(zOut).resolves.toBeUndefined()
+	})
+})
+
+describe('Camera screen-rect, element coordinate, rotationY and override APIs', () => {
+	it('projects a 2D area to its axis-aligned screen rect and 4 corners', () => {
+		const { camera } = bound({
+			_camera2d: {
+				_getXY: vi.fn((x: number, y: number) => coordinates(x * 800, y * 600, 1, -1)),
+			},
+		})
+		const rect = camera.getAreaScreenRect([0.1, 0.2, 0.5, 0.25])
+		expect(rect).toEqual({
+			x: 80,
+			y: 120,
+			width: 400,
+			height: 150,
+			corners: [
+				[80, 120],
+				[480, 120],
+				[480, 270],
+				[80, 270],
+			],
+		})
+	})
+
+	it('returns undefined from getAreaScreenRect when invalid, unbound, non-finite, behind 360 camera, or occluded', () => {
+		expect(unbound().getAreaScreenRect([0, 0, 1, 1])).toBeUndefined()
+		const { camera } = bound()
+		expect(camera.getAreaScreenRect([0, 0, 1] as unknown as Models.Camera.View)).toBeUndefined()
+
+		const nonFinite = bound({
+			_camera2d: { _getXY: vi.fn(() => coordinates(Number.NaN, 10, 1, -1)) },
+		})
+		expect(nonFinite.camera.getAreaScreenRect([0, 0, 0.5, 0.5])).toBeUndefined()
+
+		const behind360 = bound(
+			{
+				is360: true,
+				_camera360: { _getXYZ: vi.fn(() => coordinates(10, 20, 1, 0.2)) },
+			},
+			{ _is360: true },
+		)
+		expect(behind360.camera.getAreaScreenRect([0, 0, 0.5, 0.5])).toBeUndefined()
+
+		// Book3D override sentinel (-1, -1) signals an occluded/back-facing corner.
+		const occluded = unbound()
+		occluded._getXYDirectOverride = () => new Float64Array([-1, -1, 1, 0])
+		expect(occluded.getAreaScreenRect([0, 0, 0.5, 0.5])).toBeUndefined()
+
+		// Valid override works even without a bound TileCanvas.
+		occluded._getXYDirectOverride = (x, y) => new Float64Array([x * 200, y * 100, 1, 0])
+		expect(occluded.getAreaScreenRect([0.25, 0.5, 0.5, 0.25])).toEqual({
+			x: 50,
+			y: 50,
+			width: 100,
+			height: 25,
+			corners: [
+				[50, 50],
+				[150, 50],
+				[150, 75],
+				[50, 75],
+			],
+		})
+	})
+
+	it('computes viewport rect in CSS pixels from the canvas ratio or element dimensions', () => {
+		const { camera } = bound({
+			el: { left: 100, top: 200, width: 600, height: 400 },
+			main: { el: { ratio: 2 } },
+		})
+		expect(camera.getViewportRect()).toEqual([50, 100, 300, 200])
+
+		const zeroRatio = bound({
+			el: { left: 20, top: 30, width: 400, height: 300 },
+			main: { el: { ratio: 0 } },
+		})
+		expect(zeroRatio.camera.getViewportRect()).toEqual([20, 30, 400, 300])
+
+		expect(unbound().getViewportRect()).toEqual([0, 0, 800, 600])
+	})
+
+	it('converts between normalized image coords and host-element CSS pixels', () => {
+		const { camera, c } = bound({
+			el: { left: 40, top: 60, width: 400, height: 200 },
+			main: { el: { ratio: 2 } },
+			_camera2d: { _getXY: vi.fn((x: number, y: number) => coordinates(x * 200, y * 100, 1, -1)) },
+		})
+		// Viewport offset is [20, 30].
+		expect(camera.getElementXY(0.5, 0.5)).toEqual([120, 80])
+		expect(camera.getElementAreaRect([0.1, 0.2, 0.5, 0.5])).toEqual({
+			x: 40,
+			y: 50,
+			width: 100,
+			height: 50,
+			corners: [
+				[40, 50],
+				[140, 50],
+				[140, 100],
+				[40, 100],
+			],
+		})
+
+		camera.getCooFromElement(120, 80, true)
+		expect((c.camera as unknown as CameraSpies)._getCoo).toHaveBeenCalledWith(100, 50, false, true)
+	})
+
+	it('returns undefined from getElementXY and getElementAreaRect when unbound, non-finite, behind 360, or occluded', () => {
+		expect(unbound().getElementXY(0.5, 0.5)).toBeUndefined()
+		expect(unbound().getElementAreaRect([0, 0, 1, 1])).toBeUndefined()
+
+		const nonFinite = bound({
+			_camera2d: { _getXY: vi.fn(() => coordinates(Infinity, 0, 1, -1)) },
+		})
+		expect(nonFinite.camera.getElementXY(0.5, 0.5)).toBeUndefined()
+
+		const behind360 = bound(
+			{
+				is360: true,
+				_camera360: { _getXYZ: vi.fn(() => coordinates(10, 20, 1, 0)) },
+			},
+			{ _is360: true },
+		)
+		expect(behind360.camera.getElementXY(0.5, 0.5)).toBeUndefined()
+
+		const occluded = unbound()
+		occluded._getXYDirectOverride = () => new Float64Array([-1, -1, 1, 0])
+		expect(occluded.getElementXY(0.5, 0.5)).toBeUndefined()
+	})
+
+	it('updates Y-axis rotation on 2D, 360, and unbound cameras and renders', () => {
+		const c2d = bound()
+		c2d.camera.setRotationY(1.25)
+		expect(c2d.camera.rotationY).toBe(1.25)
+		expect((c2d.c as unknown as { _rotationY: number })._rotationY).toBe(1.25)
+		expect((c2d.c.view as unknown as { _changed: boolean })._changed).toBe(true)
+		expect((c2d.c._camera360 as unknown as SubSpies).setRotationY).not.toHaveBeenCalled()
+		expect((c2d.i.engine as unknown as { render: Spy }).render).toHaveBeenCalledTimes(1)
+
+		const c360 = bound({ is360: true })
+		c360.camera.setRotationY(2.5)
+		expect((c360.c._camera360 as unknown as SubSpies).setRotationY).toHaveBeenCalledWith(2.5)
+
+		const u = unbound()
+		u.setRotationY(0.5)
+		expect(u.rotationY).toBe(0.5)
+	})
+
+	it('delegates getCoo through _getCooDirectOverride and remaps parent-camera embed coords', () => {
+		const override = vi.fn((x: number, y: number, noLimit?: boolean) => new Float64Array([x, y, noLimit ? 1 : 0, 0, 0]))
+		const u = unbound()
+		u._getCooDirectOverride = override
+		// absolute = true subtracts the host element rect [10, 20] before invoking the override.
+		expect([...u.getCoo(50, 80, true, true)]).toEqual([40, 60, 1, 0, 0])
+		expect(override).toHaveBeenCalledWith(40, 60, true)
+
+		// Without absolute, raw coordinates go straight through.
+		expect([...u.getCoo(12, 34, false, false)]).toEqual([12, 34, 0, 0, 0])
+
+		// Parent-camera embed remaps host coordinates back into its own [0..1] space.
+		const embed = bound(
+			{ camera: { _getCoo: fnOf(() => coordinates(0.45, 0.6, 1, 0)) } },
+			{ opts: { useParentCamera: true, area: [0.2, 0.4, 0.5, 0.4] } },
+		)
+		const coo = embed.camera.getCoo(100, 100)
+		expect(coo[0]).toBeCloseTo(0.5, 6)
+		expect(coo[1]).toBeCloseTo(0.5, 6)
+	})
+
+	it('routes flyToView, flyToFullView, and flyToCoo through Book3D overrides when installed', async () => {
+		const u = unbound()
+		const viewOverride = vi.fn(async () => {})
+		const fullOverride = vi.fn(async () => {})
+		const cooOverride = vi.fn(async () => {})
+		u._flyToViewOverride = viewOverride
+		u._flyToFullViewOverride = fullOverride
+		u._flyToCooOverride = cooOverride
+
+		await u.flyToView([0.1, 0.2, 0.3, 0.4], { duration: 400 })
+		await u.flyToFullView({ duration: 500 })
+		await u.flyToCoo([0.5, 0.5, 1], { duration: 600 })
+
+		expect(viewOverride).toHaveBeenCalledWith([0.1, 0.2, 0.3, 0.4], { duration: 400 })
+		expect(fullOverride).toHaveBeenCalledWith({ duration: 500 })
+		expect(cooOverride).toHaveBeenCalledWith([0.5, 0.5, 1], { duration: 600 })
+	})
+
+	it('reads omni rotation from view[5] when present and handles unbound setArea gracefully', async () => {
+		const { camera, c } = bound({ camera: { _flyTo: fnOf(() => 0) } }, { $settings: { omni: { frames: 18 } } })
+		const view = [0, 0, 1, 1, 0, Math.PI] as unknown as Models.Camera.View
+		await camera.flyToView(view, { duration: 0 })
+		expect((c.camera as unknown as CameraSpies)._flyTo.mock.calls[0]?.[10]).toBe(9)
+
+		// Unbound non-embed setArea records opts.area and returns cleanly without throwing.
+		const i = image()
+		const u = new Camera(i)
+		u.setArea([0.1, 0.1, 0.8, 0.8])
+		expect(i.opts.area).toEqual([0.1, 0.1, 0.8, 0.8])
 	})
 })

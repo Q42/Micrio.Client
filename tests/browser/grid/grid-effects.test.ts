@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openGrid, restoreArchiveXhr } from '../../fixtures/grid'
 import type { gridFixture } from '../../fixtures/grid'
 import { cellButton, layoutIds, settleFrames } from '../../helpers/grid'
@@ -6,6 +6,7 @@ import { marker } from '../../fixtures/bundles'
 import type { Viewer } from '../../helpers/viewer'
 import { waitFor } from '../../helpers/viewer'
 import { get } from '$core/store'
+import { parseGridEffectPayload } from '$grid/effects'
 import type { Models } from '$types/models'
 
 afterEach(() => {
@@ -662,6 +663,214 @@ describe('grid effects', () => {
 		viewer.el.state.tour.set(undefined)
 		await waitFor(() => layoutIds(grid).length === ids.length, 3000, 'tour end auto-resets grid')
 		expect(grid._hasHistory).toBe(false)
+		viewer.destroy()
+	})
+
+	it('parses named, inline JSON, and invalid grid:effect payloads', () => {
+		const empty: string | undefined = undefined
+		expect(parseGridEffectPayload(empty)).toBeUndefined()
+		expect(parseGridEffectPayload('   ')).toBeUndefined()
+		expect(parseGridEffectPayload('  eff-1  ')).toBe('eff-1')
+		const inline = { id: 'e1', name: 'Inline', steps: [{ type: 'reset' }] }
+		expect(parseGridEffectPayload(JSON.stringify(inline))).toEqual(inline)
+		// Invalid JSON returns undefined; valid JSON not matching GridEffect falls back to raw string
+		expect(parseGridEffectPayload('{not valid')).toBeUndefined()
+		expect(parseGridEffectPayload('{"foo":1}')).toBe('{"foo":1}')
+	})
+
+	it('supports select, current, tour, and empty-tag sources, cell options, and rule positioning', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		const { viewer, grid, ids } = await openGrid(
+			fast({
+				markers: {
+					0: [marker('mNoView', { tags: ['detail'], x: 0.2, y: 0.8, view: undefined, popupType: 'none' })],
+					1: [marker('mWithView', { tags: ['detail'], view: [0.1, 0.1, 0.4, 0.4], popupType: 'none' })],
+				},
+			}),
+		)
+
+		// Mode A: explicit cells with from, z, cover, markerId (fallback rect without view), and unknown ID skipped
+		await grid.runEffect({
+			id: 'eff-cells-opts',
+			name: 'Cell Options',
+			steps: [
+				{
+					type: 'layout',
+					cells: [
+						{ id: ids[0], markerId: 'mNoView', from: '$first', z: 3, cover: true },
+						{ id: 'nonexistent', size: [1] },
+						{ id: ids[1], size: [2, 1], markerId: 'mWithView', cover: false },
+					],
+					transition: 'crossfade',
+					duration: 0.01,
+				},
+			],
+		})
+		expect(layoutIds(grid)).toEqual([ids[0], ids[1]])
+
+		// Mode B: select + rules (append existing, prepend existing, from/z/cover/markerId, unknown rule target ignored)
+		await grid.runEffect({
+			id: 'eff-select-rules',
+			name: 'Select + Rules',
+			steps: [
+				{
+					type: 'layout',
+					source: { mode: 'select', ids: [ids[0], ids[1], ids[2], 'missing'] },
+					rules: [
+						{ target: ids[2], position: 'prepend', from: '$first', z: 2, cover: true },
+						{ target: ids[0], position: 'append', markerId: 'mNoView' },
+						{ target: ids[3], include: true, position: 'append' },
+						{ target: 'missing', size: [2] },
+					],
+					duration: 0,
+				},
+			],
+		})
+		expect(layoutIds(grid)).toEqual([ids[2], ids[1], ids[0], ids[3]])
+
+		// Mode B: current layout source
+		await grid.runEffect({
+			id: 'eff-current',
+			name: 'Current',
+			steps: [{ type: 'layout', source: { mode: 'current' }, duration: 0 }],
+		})
+		expect(layoutIds(grid)).toEqual([ids[2], ids[1], ids[0], ids[3]])
+
+		// Mode B: tags with empty list matches all images
+		await grid.runEffect({
+			id: 'eff-empty-tags',
+			name: 'Empty Tags',
+			steps: [{ type: 'layout', source: { mode: 'tags', tags: [] }, duration: 0 }],
+		})
+		expect(layoutIds(grid)).toHaveLength(ids.length)
+
+		// Mode B: tour source pulls unique micrioIds from active marker tour stepInfo
+		viewer.el.state.tour.set({
+			id: 'mt-grid',
+			steps: [],
+			stepInfo: [{ micrioId: ids[1] }, { micrioId: ids[2] }, { micrioId: ids[1] }],
+		} as unknown as Models.ImageData.MarkerTour)
+		await grid.runEffect({
+			id: 'eff-tour',
+			name: 'Tour Source',
+			steps: [{ type: 'layout', source: { mode: 'tour' }, duration: 0 }],
+		})
+		expect(layoutIds(grid)).toEqual([ids[1], ids[2]])
+		viewer.el.state.tour.set(undefined)
+		await settleFrames(2)
+
+		// Layout step matching 0 images warns and skips; focus with unknown image warns and skips
+		await grid.runEffect({
+			id: 'eff-empty-warns',
+			name: 'Empty Warns',
+			steps: [
+				{ type: 'layout', source: { mode: 'select', ids: ['missing'] }, duration: 0 },
+				{ type: 'focus', imageId: 'missing', duration: 0 },
+			],
+		})
+		expect(warn).toHaveBeenCalled()
+		warn.mockRestore()
+		viewer.destroy()
+	})
+
+	it('executes flyTo, resize in overview, fadeDuration, delay, switchToGrid, back, and reset steps', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+		const { viewer, grid, ids } = await openGrid(
+			fast({
+				markers: {
+					0: [marker('mFly', { tags: ['hero'], view: [0.1, 0.1, 0.4, 0.4], popupType: 'none' })],
+				},
+			}),
+		)
+
+		// Resize while in overview (unfocused) — resizes existing entry and prepends an unmounted entry
+		await grid.runEffect({
+			id: 'eff-overview-resize',
+			name: 'Overview Resize',
+			steps: [
+				{ type: 'layout', source: { mode: 'select', ids: [ids[0], ids[1]] }, duration: 0 },
+				{ type: 'resize', imageId: ids[0], size: [2, 2], duration: 0 },
+				{ type: 'resize', imageId: ids[2], size: [2, 1], duration: 0 },
+				{ type: 'resize', imageId: 'missing', size: [2, 2], duration: 0 },
+			],
+		})
+		expect(layoutIds(grid)).toEqual([ids[2], ids[0], ids[1]])
+
+		// flyTo (instant and animated, by imageIds and by tags, plus empty warning)
+		await grid.runEffect(
+			{
+				id: 'eff-flyto-instant',
+				name: 'FlyTo Instant',
+				steps: [{ type: 'flyTo', imageIds: [ids[0]], tags: ['hero'], duration: 0 }],
+			},
+			{ instant: true },
+		)
+
+		await grid.runEffect({
+			id: 'eff-flyto-full',
+			name: 'FlyTo + Choreography',
+			steps: [
+				{ type: 'fadeDuration', seconds: 0.05 },
+				{ type: 'delay', seconds: 0.01 },
+				{ type: 'flyTo', tags: ['hero'], duration: 0 },
+				{ type: 'flyTo', imageIds: ['missing'], duration: 0 },
+				{ type: 'switchToGrid' },
+				{ type: 'back', duration: 0 },
+				{ type: 'reset', duration: 0 },
+			],
+		})
+		expect(warn).toHaveBeenCalled()
+		warn.mockRestore()
+		viewer.destroy()
+	})
+
+	it('exposes currentImages, addImage, showMarkers, getImageAtPoint, _getImageAt, resize, and serial tour pause/play', async () => {
+		const { viewer, grid, ids } = await openGrid(fast({ settings: { initType: 'cover' } }))
+		await settleFrames(3)
+
+		// currentImages reflects displayed tiles
+		expect(grid.currentImages.length).toBe(ids.length)
+
+		// addImage registers a new bundle idempotently
+		const added = grid.addImage({
+			id: 'dynAdded1',
+			info: { id: 'dynAdded1', width: 1000, height: 800, tileSize: 512, is360: false } as Models.ImageInfo.ImageInfo,
+		})
+		expect(added.id).toBe('dynAdded1')
+		expect(grid.addImage({ id: 'dynAdded1', info: added.$info })).toBe(added)
+		expect(grid.getImage('dynAdded1')).toBe(added)
+
+		// showMarkers supports 'all', explicit array, and 'none'
+		grid.showMarkers('all')
+		expect(get(grid._markersShown).length).toBe(grid.images.length)
+		grid.showMarkers([grid.images[0]])
+		expect(get(grid._markersShown)).toEqual([grid.images[0]])
+		grid.showMarkers('none')
+		expect(get(grid._markersShown)).toEqual([])
+
+		// getImageAtPoint hits a placed tile at its viewport centre and misses off-canvas coords
+		const first = grid.currentImages[0]
+		const [vx, vy, vw, vh] = first.camera.getViewportRect()
+		const hit = grid.getImageAtPoint(vx + vw / 2, vy + vh / 2)
+		expect(hit?.image.id).toBe(first.id)
+		expect(grid.getImageAtPoint(-100, -100)).toBeUndefined()
+
+		// _getImageAt resolves tile at client coordinates and respects focused image
+		const hostRect = viewer.el.getBoundingClientRect()
+		const at = grid._getImageAt(hostRect.left + vx + vw / 2, hostRect.top + vy + vh / 2)
+		expect(at).toBeDefined()
+
+		// Host resize re-measures layout and cover views
+		viewer.el.style.width = '720px'
+		viewer.el.style.height = '540px'
+		viewer.el.dispatchEvent(new Event('resize'))
+		// Second resize at same dimensions hits the unchanged-size guard
+		viewer.el.dispatchEvent(new Event('resize'))
+
+		// Serial tour pause/play forwards to child image cameras
+		viewer.el.dispatchEvent(new Event('serialtour-pause'))
+		viewer.el.dispatchEvent(new Event('serialtour-play'))
+
 		viewer.destroy()
 	})
 })

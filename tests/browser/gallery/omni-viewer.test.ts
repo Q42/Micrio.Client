@@ -500,6 +500,150 @@ describe('omni — layers', () => {
 	})
 })
 
+describe('omni — layer comparison, rotation, snapTo, and animations', () => {
+	it('drives curtain-wipe compare mode via pointer drag, keyboard arrows, and live label updates', async () => {
+		const omni = await openOmni({
+			frames: 24,
+			layers: 2,
+			omni: { layerMode: 'wipe' },
+		})
+
+		const wrap = omni.viewer.el.querySelector<HTMLElement>('.micrio-omni-wipe')
+		const handle = omni.viewer.el.querySelector<HTMLButtonElement>('.micrio-omni-wipe-handle')
+		if (!wrap || !handle) {
+			throw new Error('wipe elements missing')
+		}
+		expect(get(omni.image.state.layerCompare)?.mode).toBe('wipe')
+
+		// Non-primary button is ignored
+		handle.dispatchEvent(new PointerEvent('pointerdown', { button: 2, bubbles: true }))
+		expect(handle.classList.contains('dragging')).toBe(false)
+
+		// Dragging the handle updates split position and suspends viewer events during drag
+		const rect = omni.viewer.el.getBoundingClientRect()
+		handle.dispatchEvent(
+			new PointerEvent('pointerdown', { button: 0, clientX: rect.left + rect.width * 0.5, bubbles: true }),
+		)
+		expect(handle.classList.contains('dragging')).toBe(true)
+		expect(get(omni.viewer.el.events.enabled)).toBe(false)
+
+		globalThis.dispatchEvent(new PointerEvent('pointermove', { clientX: rect.left + rect.width * 0.75 }))
+		expect(get(omni.image.state.layerCompare)?.position).toBeCloseTo(0.75, 2)
+
+		globalThis.dispatchEvent(new PointerEvent('pointerup'))
+		expect(handle.classList.contains('dragging')).toBe(false)
+		expect(get(omni.viewer.el.events.enabled)).toBe(true)
+
+		// Keyboard arrows nudge split by ±0.05
+		const beforeArrow = get(omni.image.state.layerCompare)?.position ?? 0
+		handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+		expect(get(omni.image.state.layerCompare)?.position).toBeCloseTo(beforeArrow - 0.05, 4)
+		handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+		expect(get(omni.image.state.layerCompare)?.position).toBeCloseTo(beforeArrow, 4)
+
+		// Updating settings with same layerMode refreshes localized labels in-place
+		omni.image._settings.update((s) => {
+			if (s.omni?.layers) {
+				s.omni.layers[0] = { i18n: { en: 'Visible' } }
+				s.omni.layers[1] = { i18n: { en: 'Infrared' } }
+			}
+			return s
+		})
+		await settle(1)
+		expect(wrap.querySelector('.micrio-omni-wipe-label.left')?.textContent).toBe('Visible')
+		expect(wrap.querySelector('.micrio-omni-wipe-label.right')?.textContent).toBe('Infrared')
+	})
+
+	it('drives opacity-blend compare mode, stops pointer propagation, and switches back to switch mode', async () => {
+		const omni = await openOmni({
+			frames: 24,
+			layers: 2,
+			omni: { layerMode: 'blend' },
+		})
+
+		const bar = omni.viewer.el.querySelector<HTMLElement>('.micrio-omni-blend')
+		const slider = bar?.querySelector<HTMLInputElement>('input[type="range"]')
+		const pct = bar?.querySelector<HTMLElement>('.micrio-omni-blend-pct')
+		if (!bar || !slider) {
+			throw new Error('blend elements missing')
+		}
+		expect(get(omni.image.state.layerCompare)?.mode).toBe('blend')
+
+		// Pointerdown on the blend bar must not bubble to canvas swipe handlers
+		let bubbled = false
+		omni.viewer.el.addEventListener('pointerdown', () => {
+			bubbled = true
+		})
+		bar.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+		expect(bubbled).toBe(false)
+
+		// Moving slider updates layerCompare position and percentage readout
+		slider.value = '70'
+		slider.dispatchEvent(new Event('input', { bubbles: true }))
+		expect(get(omni.image.state.layerCompare)?.position).toBeCloseTo(0.7, 3)
+		expect(pct?.textContent).toBe('70%')
+
+		// Re-emitting same mode refreshes layer labels in-place
+		omni.image._settings.update((s) => {
+			if (s.omni?.layers) {
+				s.omni.layers[0] = { i18n: { en: 'RGB' } }
+				s.omni.layers[1] = { i18n: { en: 'X-Ray' } }
+			}
+			return s
+		})
+		await settle(1)
+		const spans = bar.querySelectorAll('span')
+		expect(spans[0]?.textContent).toBe('RGB')
+		expect(spans[1]?.textContent).toBe('X-Ray')
+
+		// Switching mode to 'switch' tears down compare UI and clears layerCompare
+		omni.image._settings.update((s) => {
+			if (s.omni) {
+				s.omni.layerMode = 'switch'
+			}
+			return s
+		})
+		await settle(1)
+		expect(omni.viewer.el.querySelector('.micrio-omni-blend')).toBeNull()
+		expect(get(omni.image.state.layerCompare)).toBeUndefined()
+	})
+
+	it('supports setRotation, animateTo, snapTo after swipe, and two-pointer swipe release', async () => {
+		const omni = await openOmni({ frames: 36, attrs: { 'data-swipe-snap': '0,9,18,27' } })
+		stubCapture(omni.viewer)
+
+		// setRotation snaps to nearest frame in legacy mode
+		omni.omni.setRotation(90)
+		expect(omni.omni.currentIndex).toBe(9)
+
+		// animateTo smoothly transitions across frames (and cancels an in-flight animation)
+		omni.omni.animateTo(18)
+		omni.omni.animateTo(12)
+		await waitFor(() => omni.omni.currentIndex === 12, 2000, 'animateTo reaches frame 12')
+
+		// Swiping to a non-snap frame and releasing snaps via animateTo to nearest snapTo index
+		const canvas = omni.viewer.el.canvas.element
+		canvas.dispatchEvent(
+			new PointerEvent('pointerdown', { pointerId: 10, clientX: 400, clientY: 300, button: 0, bubbles: true }),
+		)
+		// Second pointer exercises the 2-pointer threshold branch and primary-pointer early release
+		canvas.dispatchEvent(
+			new PointerEvent('pointerdown', { pointerId: 11, clientX: 420, clientY: 300, button: 0, bubbles: true }),
+		)
+		// Small move under threshold is ignored, large move crosses 0.15 * width threshold
+		omni.viewer.el.dispatchEvent(
+			new PointerEvent('pointermove', { pointerId: 10, clientX: 410, clientY: 300, bubbles: true }),
+		)
+		omni.viewer.el.dispatchEvent(
+			new PointerEvent('pointermove', { pointerId: 10, clientX: 100, clientY: 300, bubbles: true }),
+		)
+		// Releasing primary pointer while secondary is still down cleanly ends the swipe
+		omni.viewer.el.dispatchEvent(new PointerEvent('pointerup', { pointerId: 10, clientX: 100, bubbles: true }))
+		expect(omni.viewer.el.dataset.panning).toBeUndefined()
+		await waitFor(() => [0, 9, 18, 27].includes(omni.omni.currentIndex), 2000, 'snapTo settles on snap frame')
+	})
+})
+
 describe('omni — teardown', () => {
 	it('resets the swipe flags when the viewer is destroyed', async () => {
 		const omni = await openOmni({ frames: 12 })
