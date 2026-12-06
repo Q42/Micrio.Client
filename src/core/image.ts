@@ -418,7 +418,7 @@ export class MicrioImage {
 			this._levels -= 1 - (s?.gallery?.archiveLayerOffset ?? 0)
 		}
 		if (!this._noImage) {
-			this.thumbSrc = this._getTileSrc(this._levels, 0, 0)
+			this.thumbSrc = s?.thumbSrc ?? this._getTileSrc(this._levels, 0, 0)
 		}
 
 		micrio.events._dispatch('pre-info', i)

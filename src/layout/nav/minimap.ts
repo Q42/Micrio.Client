@@ -71,12 +71,61 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 		const width = maxWidth / aspect > maxHeight ? Math.round(maxHeight * aspect) : maxWidth
 		const height = maxWidth / aspect <= maxHeight ? Math.round(maxWidth / aspect) : maxHeight
 		const offset = -camera.rotationY / (Math.PI * 2)
-		const isolated = globalThis.crossOriginIsolated
-		let thumbSrc: string | undefined = isolated ? undefined : image.thumbSrc
+		const isCrossOrigin = (() => {
+			if (!image.thumbSrc) {
+				return false
+			}
+			try {
+				return new URL(image.thumbSrc, globalThis.location?.href).origin !== globalThis.location?.origin
+			} catch {
+				return false
+			}
+		})()
+		const needsBlob = globalThis.crossOriginIsolated && isCrossOrigin
+		let thumbSrc: string | undefined
+		let thumbLoaded = false
+
+		const ensureThumb = () => {
+			if (thumbLoaded || !image.thumbSrc) {
+				return
+			}
+			thumbLoaded = true
+			if (!needsBlob) {
+				;({ thumbSrc } = image)
+				canvas.style.backgroundImage = `url('${thumbSrc}')`
+				if (offset !== 0) {
+					canvas.style.backgroundPositionX = `${width * offset}px`
+				}
+				return
+			}
+			void fetch(image.thumbSrc)
+				.then((r) => r.blob())
+				.then((b) => {
+					// The thumbnail can arrive after this element was removed, in which case the
+					// object URL would never be revoked by `_onDestroy` (already run).
+					if (!this.isConnected) {
+						return
+					}
+					if (this.#thumbUrl) {
+						URL.revokeObjectURL(this.#thumbUrl)
+					}
+					this.#thumbUrl = URL.createObjectURL(b)
+					thumbSrc = this.#thumbUrl
+					canvas.style.backgroundImage = `url('${thumbSrc}')`
+					if (offset !== 0) {
+						canvas.style.backgroundPositionX = `${width * offset}px`
+					}
+					draw(get(image.state.view))
+				})
+		}
 
 		const draw = (area: Models.Camera.View | undefined) => {
 			if (!area || !this.#_ctx) {
 				return
+			}
+			const zoomed = area[2] < 0.999 || area[3] < 0.999
+			if (settings.alwaysShowMinimap || zoomed) {
+				ensureThumb()
 			}
 			const ctx = this.#_ctx
 			ctx.clearRect(0, 0, width, height)
@@ -182,12 +231,6 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 			parent: this,
 		})
 		canvas.addEventListener('mousedown', dStart)
-		if (thumbSrc) {
-			canvas.style.backgroundImage = `url('${thumbSrc}')`
-			if (offset !== 0) {
-				canvas.style.backgroundPositionX = `${width * offset}px`
-			}
-		}
 		canvas.addEventListener('wheel', wheel, { passive: true })
 
 		this.#_ctx = canvas.getContext('2d')
@@ -196,23 +239,8 @@ class MicrioMinimap extends MicrioElement<MinimapProps> {
 			this.#_ctx.strokeStyle = 'white'
 		}
 
-		if (isolated && image.thumbSrc) {
-			void fetch(image.thumbSrc)
-				.then((r) => r.blob())
-				.then((b) => {
-					// The thumbnail can arrive after this element was removed, in which case the
-					// object URL would never be revoked by `_onDestroy` (already run).
-					if (!this.isConnected) {
-						return
-					}
-					if (this.#thumbUrl) {
-						URL.revokeObjectURL(this.#thumbUrl)
-					}
-					this.#thumbUrl = URL.createObjectURL(b)
-					thumbSrc = this.#thumbUrl
-					canvas.style.backgroundImage = `url('${thumbSrc}')`
-					draw(get(image.state.view))
-				})
+		if (settings.alwaysShowMinimap) {
+			ensureThumb()
 		}
 
 		this.#unsubView?.()

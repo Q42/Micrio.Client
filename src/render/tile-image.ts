@@ -213,6 +213,14 @@ export default class Image {
 			this.#numLayers--
 		}
 		this.#numLayers = Math.max(1, this.#numLayers)
+		if (canvas.main._minLevelSize > 0 && !isSingle) {
+			const minSize = canvas.main._minLevelSize
+			let capped = 1
+			while (capped < this.#numLayers && maxi / twoNth(capped) >= minSize) {
+				capped++
+			}
+			this.#numLayers = capped
+		}
 
 		let o = startOffset
 		for (let l = 0; l < this.#numLayers; l++) {
@@ -549,7 +557,8 @@ export default class Image {
 		// opaque would report the target layer complete before it is even drawn —
 		// which would hide the SOG and leave a blank frame.
 		const hybrid = this.#canvas.main.micrio._engine._sogHybrid
-		const direct = i === this._endOffset - 1 && !hybrid
+		const isSingleCoarsest = l._index === this.#numLayers - 1 && l._cols * l._rows === 1
+		const direct = isSingleCoarsest && !hybrid
 		if (this.#canvas.main._setTileOpacity(i, direct, this.#canvas._opacity) >= 1) {
 			this.#doneTotal++
 		} else if (

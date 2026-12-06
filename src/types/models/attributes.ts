@@ -87,6 +87,8 @@ export namespace Attributes {
 		'data-minimap-height'?: number
 		/** The minimap width in pixels. Default: 200 */
 		'data-minimap-width'?: number
+		/** Skip loading pyramid levels whose longest side is smaller than this pixel size. Default: 0 (disabled) */
+		'data-min-level-size'?: number
 
 		// Audio
 		/** All audio will be disabled if this attribute is present. */

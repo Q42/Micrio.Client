@@ -628,7 +628,9 @@ export class TileCanvas {
 			}
 
 			const isTargetLayer = r.layer === r.image._targetLayer - 1 || (!m._bareBone && r.layer === r.image._targetLayer)
-			const isBaseTile = i === r.image._endOffset - 1
+			const coarsestLayer = r.image._layers.at(-1)
+			const isSingleBaseLayer = !coarsestLayer || coarsestLayer._cols * coarsestLayer._rows === 1
+			const isBaseTile = r.layer === r.image._layers.length - 1
 			const opa = m._getTileOpacity(i)
 
 			const didDraw =
@@ -653,12 +655,20 @@ export class TileCanvas {
 			}
 			// Without a base tile in hybrid mode, the first target-layer tile is
 			// what marks the photo ready.
-			if (isBaseTile || (hybrid && r.layer === r.image._targetLayer)) {
+			if ((isBaseTile && isSingleBaseLayer) || (hybrid && r.layer === r.image._targetLayer)) {
 				r.image._gotBase = m.now
 				if (!this.#isReady) {
 					this._fadeIn()
 				}
 			}
+		}
+		// When minLevelSize leaves a multi-tile coarsest layer, wait until every planned
+		// tile for the frame has drawn before fading in so no partial tile grid flashes.
+		if (!this.#isReady && this._toDraw.length > 0 && drawn === this._toDraw.length) {
+			if (this.images.length > 0) {
+				this.images[0]._gotBase = m.now
+			}
+			this._fadeIn()
 		}
 		if (wipe) {
 			ctx.disable(ctx.SCISSOR_TEST)

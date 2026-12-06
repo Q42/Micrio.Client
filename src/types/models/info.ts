@@ -192,6 +192,8 @@ export namespace ImageInfo {
 		keepRendering?: boolean
 		/** Skip the deepest zoom levels */
 		skipBaseLevels?: number
+		/** Skip loading pyramid levels whose longest side is smaller than this pixel size (default: 0 = disabled) */
+		minLevelSize?: number
 
 		/** The camera animation speed (default: 1) */
 		camspeed?: number

@@ -143,6 +143,8 @@ export class Engine {
 	_underzoomLevels = 4
 	/** Number of lowest resolution layers to skip loading initially. @internal */
 	_skipBaseLevels = 0
+	/** Minimum longest-side pixel size for pyramid levels (0 = disabled). @internal */
+	_minLevelSize = 0
 
 	/** Flag for barebone mode (minimal texture loading). @internal */
 	_bareBone = false
@@ -507,6 +509,7 @@ export class Engine {
 		// when a bundle opts in: otherwise one v3.x (or `skipBaseLevels`) image downgrades the
 		// level of detail of every image opened afterwards in the same element.
 		this._underzoomLevels = i.version && Number.parseFloat(i.version) <= 3.1 ? 8 : 4
+		this._minLevelSize = settings?.minLevelSize ?? 0
 
 		if (i.is360) {
 			settings.limitToCoverScale = false
@@ -607,7 +610,14 @@ export class Engine {
 		canvas._sendViewport()
 
 		if (this._numTiles > 0) {
-			this.#registerBaseTile(this._numTiles - 1)
+			const coarsest = canvas.images[0]?._layers.at(-1)
+			if (coarsest && coarsest._cols * coarsest._rows > 1) {
+				for (let idx = coarsest._start; idx < coarsest._end; idx++) {
+					this.#baseTiles.add(idx)
+				}
+			} else {
+				this.#registerBaseTile(this._numTiles - 1)
+			}
 		}
 
 		const v = get(c.state.view) || settings.view
