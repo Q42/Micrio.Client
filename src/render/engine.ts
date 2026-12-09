@@ -1177,7 +1177,7 @@ export class Engine {
 				i.height,
 				i.tileSize ?? DEFAULT_TILE_SIZE,
 				i.isSingle ?? false,
-				i.isDeepZoom ?? false,
+				Boolean(i.isDeepZoom || (this._hasArchive && i.isBundle)),
 				i.isVideo ?? false,
 				opacity,
 				_360.rotX ?? 0,

@@ -147,6 +147,27 @@ export class OmniUI {
 			return
 		}
 
+		// The SOG viewer has its own asset; Micrio's tile archive is never read.
+		// The hybrid overlay does not read it either: it skips the base layer and
+		// only requests the target-layer tiles for the settled frame.
+		// Load `base.bin` before adding frame embeds so frame 0 (activated immediately
+		// when added to TileCanvas) and every `thumbSrc` hit `archive.db` on the first draw.
+		if (!micrio._engine._sog && Number.parseFloat(info.version) >= 5) {
+			await archive
+				.load(image._tileBase || info.tileBasePath || info.path, `${info.tilesId ?? info.id}/base`, (p: number) =>
+					micrio._ui?._setProps?.({ loadingProgress: p }),
+				)
+				.catch(() => {})
+		}
+
+		// The archive fetch can take seconds, and the gallery may have been removed in the
+		// meantime: continuing would build the dial into a detached parent, add a `pointerdown`
+		// listener to the shared canvas and leave `_noPinchPan`/`_isSwipe` set on the engine
+		// (which `#cleanSwiper` has already cleared), so the next image inherits them.
+		if (this.#destroyed) {
+			return
+		}
+
 		const frames: Omni.Frame[] = []
 		for (let j = 0; j < totalFrames; j++) {
 			const frame: Omni.Frame = {
@@ -161,25 +182,6 @@ export class OmniUI {
 			}
 			void engine._addEmbed(frame, image, { opacity: 0, asImage: false })
 			frames.push(frame)
-		}
-
-		// The SOG viewer has its own asset; Micrio's tile archive is never read.
-		// The hybrid overlay does not read it either: it skips the base layer and
-		// only requests the target-layer tiles for the settled frame.
-		if (!micrio._engine._sog && Number.parseFloat(info.version) >= 5) {
-			await archive
-				.load(info.tileBasePath || info.path, `${info.tilesId ?? info.id}/base`, (p: number) =>
-					micrio._ui?._setProps?.({ loadingProgress: p }),
-				)
-				.catch(() => {})
-		}
-
-		// The archive fetch can take seconds, and the gallery may have been removed in the
-		// meantime: continuing would build the dial into a detached parent, add a `pointerdown`
-		// listener to the shared canvas and leave `_noPinchPan`/`_isSwipe` set on the engine
-		// (which `#cleanSwiper` has already cleared), so the next image inherits them.
-		if (this.#destroyed) {
-			return
 		}
 
 		image.canvas?._setActiveImage(startIdx, 0)

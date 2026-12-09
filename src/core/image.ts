@@ -9,6 +9,7 @@ import { BASEPATH, BASEPATH_V5, BASEPATH_V5_EU, DEFAULT_TILE_SIZE, IIIF_BASE, VI
 import { Camera } from './camera'
 import { writable, get } from '$core/store'
 import { decodeV5Id, getIdVal, randomUUID } from '$utils/id'
+import { archive } from '$utils/archive'
 import { DataLoader } from '$utils/dataLoader'
 import { State } from './state'
 import { createElement, loadScript } from '$utils/dom'
@@ -527,6 +528,22 @@ export class MicrioImage {
 
 		// Handle IIIF URL generation (external IIIF sources and single-file tile bundles)
 		if (i.isIIIF || i.isBundle) {
+			// Bundled archives (omni `base.bin` and album `g/*.bin`) store compact `{layer}/{x}-{y}.{ext}`
+			// entries because the 20-byte MDP header cannot hold full IIIF URLs. Prefer the archived
+			// base tile when loaded; higher zoom levels and missing archives fall through to IIIF.
+			if (i.isBundle) {
+				const suffix = `${frame !== undefined ? `${frame}/` : ''}${layer}/${x}-${y}.${this.#extension}`
+				const archiveKey = `${this._tileBase}${i.tilesId || i.id}/${suffix}`
+				if (archive.db.has(archiveKey)) {
+					return archiveKey
+				}
+				if (frame === undefined && i.tilesId && i.tilesId !== i.id) {
+					const ownKey = `${this._tileBase}${i.id}/${suffix}`
+					if (archive.db.has(ownKey)) {
+						return ownKey
+					}
+				}
+			}
 			const tileSize = i.tileSize ?? DEFAULT_TILE_SIZE
 			const ts = Math.pow(2, layer) * tileSize
 			const left = Math.min(i.width, x * ts)

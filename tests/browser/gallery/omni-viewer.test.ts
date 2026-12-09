@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { get } from '$core/store'
 import { archive } from '$utils/archive'
-import { restoreArchiveXhr, stubArchiveXhr } from '../../fixtures/grid'
+import { makeMdp, restoreArchiveXhr, stubArchiveXhr } from '../../fixtures/grid'
 import { destroyOmni, omniFixture, openOmni } from '../../fixtures/omni'
 import type { OpenOmni } from '../../fixtures/omni'
 import type { Viewer } from '../../helpers/viewer'
@@ -641,6 +641,81 @@ describe('omni — layer comparison, rotation, snapTo, and animations', () => {
 		omni.viewer.el.dispatchEvent(new PointerEvent('pointerup', { pointerId: 10, clientX: 100, bubbles: true }))
 		expect(omni.viewer.el.dataset.panning).toBeUndefined()
 		await waitFor(() => [0, 9, 18, 27].includes(omni.omni.currentIndex), 2000, 'snapTo settles on snap frame')
+	})
+})
+
+describe('omni — bundled archive & IIIF fallback', () => {
+	it('reads bundled omni base frames from base.bin and routes zoom tiles to IIIF', async () => {
+		const fixture = omniFixture({ frames: 12, version: '7.0' })
+		fixture.image.info.width = 4000
+		fixture.image.info.height = 3000
+		fixture.image.info.tileSize = 1024
+		fixture.image.info.isBundle = true
+		fixture.image.info.isWebP = true
+		fixture.image.info.iiifBase = 'https://iiif.example.test'
+
+		const mdp = makeMdp(
+			Array.from({ length: 12 }, (_, j) => ({
+				name: `${j}/2/0-0.webp`,
+				data: new Uint8Array([1, 2, 3, 4]),
+			})),
+		)
+
+		archive.db.clear()
+		stubArchiveXhr(mdp)
+		const viewer = mountViewer()
+		extraViewers.push(viewer)
+		await viewer.open(fixture.image)
+
+		const image = viewer.el.$current
+		await waitFor(() => image?.omni !== undefined, 6000, 'bundled omni UI')
+		if (!image) {
+			throw new Error('bundled omni image missing')
+		}
+
+		// 4000×3000 with tileSize=1024 has base level 2 (1000×750, 1×1 tile).
+		expect(image._levels).toBe(2)
+		const frame0 = image.canvas?.images[0]
+		expect(frame0?._layers).toHaveLength(3)
+		expect(frame0?._layers[2]?._cols).toBe(1)
+		expect(frame0?._layers[2]?._rows).toBe(1)
+
+		// Base-level lookup hits archive.db instead of generating an IIIF URL.
+		const expectedKey = `${image._tileBase}${fixture.id}/0/2/0-0.webp`
+		expect(archive.db.has(expectedKey)).toBe(true)
+		expect(image._getTileSrc(2, 0, 0, 0)).toBe(expectedKey)
+		expect(image._getTileSrc(2, 0, 0, 5)).toBe(`${image._tileBase}${fixture.id}/5/2/0-0.webp`)
+
+		// Higher zoom levels (not stored in base.bin) route through IIIF for direct tiles.bin reads.
+		expect(image._getTileSrc(0, 0, 0, 0)).toBe(
+			`https://iiif.example.test/${fixture.id}/0/0,0,1024,1024/1024,1024/0/default.webp`,
+		)
+	})
+
+	it('falls back to IIIF base tiles when bundled omni base.bin is missing', async () => {
+		const fixture = omniFixture({ frames: 6, version: '7.0' })
+		fixture.image.info.width = 4000
+		fixture.image.info.height = 3000
+		fixture.image.info.tileSize = 1024
+		fixture.image.info.isBundle = true
+		fixture.image.info.isWebP = true
+		fixture.image.info.iiifBase = 'https://iiif.example.test'
+
+		archive.db.clear()
+		stubArchiveXhr(undefined, 404)
+		const viewer = mountViewer()
+		extraViewers.push(viewer)
+		await viewer.open(fixture.image)
+
+		const image = viewer.el.$current
+		await waitFor(() => image?.omni !== undefined, 6000, 'bundled omni UI without archive')
+		if (!image) {
+			throw new Error('bundled omni image missing')
+		}
+
+		expect(image._getTileSrc(2, 0, 0, 0)).toBe(
+			`https://iiif.example.test/${fixture.id}/0/0,0,4000,3000/1000,750/0/default.webp`,
+		)
 	})
 })
 
