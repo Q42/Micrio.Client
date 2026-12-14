@@ -19,8 +19,8 @@ import { MOBILE, useViewport } from './setup'
  */
 
 /** Mounts a marker tour that fills the iframe, and starts it. */
-async function openTour(options: { popupControls?: boolean } = {}) {
-	const tour = markerTour({ steps: ['m1', 'm2', 'm3'] })
+async function openTour(options: { popupControls?: boolean; steps?: string[] } = {}) {
+	const tour = markerTour({ steps: options.steps ?? ['m1', 'm2', 'm3'] })
 	const bundle = tourBundle({
 		markerTours: [tour],
 		...(options.popupControls ? { settings: { _markers: { tourControlsInPopup: true } } } : {}),
@@ -53,6 +53,26 @@ describe('the tour control bar', () => {
 		expect(Math.round(window.innerHeight - box(bar).bottom)).toBe(16)
 		expect(intersectsViewport(bar)).toBe(true)
 		expect(rendered(bar)).toBe(true)
+		viewer.destroy()
+	})
+
+	it('keeps the step counter on one line on a phone', async () => {
+		await useViewport(MOBILE)
+		const viewer = await openTour({ steps: Array.from({ length: 13 }, (_, i) => `m${i + 1}`) })
+		const bar = aside(viewer) as HTMLElement
+		const counter = bar.querySelector('span') as HTMLElement
+
+		// `left: 50%` gives shrink-to-fit only half the viewport as available width (200px on a
+		// 400px phone), which squeezes the counter below its preferred width unless `white-space:
+		// nowrap` keeps `"1 / 13"` unbroken.
+		const range = document.createRange()
+		range.selectNodeContents(counter)
+		const rects = range.getClientRects()
+		expect(rects.length).toBe(1)
+		expect(rects[0].top).toBeGreaterThanOrEqual(box(bar).top)
+		expect(rects[0].bottom).toBeLessThanOrEqual(box(bar).bottom)
+		expect(Math.round(box(bar).left + box(bar).width / 2)).toBeCloseTo(Math.round(window.innerWidth / 2), 0)
+		expect(intersectsViewport(bar)).toBe(true)
 		viewer.destroy()
 	})
 
