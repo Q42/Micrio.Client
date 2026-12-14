@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { markerTour, openUi, uiBundle } from '../../fixtures/ui'
 import { settle } from '../../helpers/tour'
 import { waitFor } from '../../helpers/viewer'
@@ -28,6 +28,29 @@ describe('controls — image settings', () => {
 		const second = uiBundle({ revision: { en: 1, nl: 1 }, settings: { ui: { controls: { cultureSwitch: false } } } })
 		await viewer.open(second.bundle)
 		await waitFor(() => langMenu(viewer.el) === null, 4000, 'the language menu to go')
+		viewer.destroy()
+	})
+
+	it('keeps zoom controls and minimap hidden during a mobile marker tour even without a popup', async () => {
+		const bundle = uiBundle({
+			settings: { minimap: true, thumbSrc: 'https://example.test/thumb.jpg', fullscreen: true },
+		})
+		const { viewer } = await openUi(bundle)
+		await waitFor(() => viewer.el.querySelector('micrio-zoom-buttons') !== null, 4000, 'zoom buttons')
+		await waitFor(() => viewer.el.querySelector('micrio-minimap') !== null, 4000, 'minimap')
+
+		viewer.el.canvas.isMobile.set(true)
+		viewer.el.state.tour.set(markerTour(['ghost']))
+
+		// While the tour is active (including during the flight between steps when `state.popup`
+		// is cleared), zoom controls and minimap stay hidden on mobile instead of flickering in.
+		await waitFor(() => viewer.el.querySelector('micrio-zoom-buttons') === null, 4000, 'zoom buttons hidden')
+		await waitFor(() => viewer.el.querySelector('micrio-minimap') === null, 4000, 'minimap hidden')
+		expect(viewer.el.querySelector('micrio-controls micrio-fullscreen')).not.toBeNull()
+
+		viewer.el.state.tour.set(undefined)
+		await waitFor(() => viewer.el.querySelector('micrio-zoom-buttons') !== null, 4000, 'zoom buttons restored')
+		await waitFor(() => viewer.el.querySelector('micrio-minimap') !== null, 4000, 'minimap restored')
 		viewer.destroy()
 	})
 })

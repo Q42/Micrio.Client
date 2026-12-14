@@ -428,7 +428,7 @@ export class MicrioMain extends MicrioElement<MainProps> {
 			$settings?.minimap !== false &&
 			!$settings?.noControls &&
 			Boolean(micrio.$current?.thumbSrc) &&
-			!($markerPopup && isMobile)
+			!(($markerPopup || $tour) && isMobile)
 
 		if (hasAudio && Boolean($data) && Boolean($info) && micrio.$current) {
 			// Rebuilt when the viewer moves to a different audio image: otherwise the first image's

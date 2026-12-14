@@ -164,20 +164,22 @@ class MicrioControls extends MicrioElement<ControlsProps> {
 		const $settings = $current?.$settings
 		const $zoom = !$settings?.noZoom
 		const $popup = get(micrio.state.popup)
+		const $tour = get(micrio.state.tour)
 		const info = $current?.$info
 		const cultures = info?.revision ? Object.keys(info.revision) : []
 		const isMobile = micrio.canvas.$isMobile
+		const hideOnMobile = isMobile && Boolean($popup || $tour)
 
 		const showMute = Boolean('micrioAudioContext' in globalThis || this._props.hasAudio)
 		const hasCultures = this.#showCultures && cultures.length > 1
 		const hasSocial = this.#showSocial && 'share' in navigator
 		const hasControls = showMute || hasCultures || hasSocial || $zoom || this.#showFullscreen
-		const onlyFullscreen = this.#showFullscreen && Boolean($popup) && isMobile
+		const onlyFullscreen = this.#showFullscreen && hideOnMobile
 		const gridPanZoomCells = Boolean($current?.grid) && $current?.$settings?.grid?.panZoom === 'cells'
 		const zoomVisible = $zoom && !onlyFullscreen && !gridPanZoomCells
 		const showGroup = showMute || zoomVisible || this.#showFullscreen
 
-		if (($popup && isMobile && !onlyFullscreen) || !hasControls) {
+		if ((hideOnMobile && !onlyFullscreen) || !hasControls) {
 			this.#aside1.replaceChildren()
 			return
 		}
