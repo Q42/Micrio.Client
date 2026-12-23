@@ -432,9 +432,9 @@ describe('Engine settings pass-through', () => {
 		viewer.destroy()
 	})
 
-	it('raises the underzoom levels for a pre-v5 image', async () => {
-		// 3.1 is the cut-off: `Number.parseFloat(version) <= 3.1` adds four more underzoom
-		// levels. A 3.2 image does *not* qualify, which has its own test in
+	it('disables underzoom levels for a version <= 3.1 image', async () => {
+		// 3.1 is the cut-off: `Number.parseFloat(version) <= 3.1` disables underzoom
+		// (`_underzoomLevels = 1`). A 3.2 image does *not* qualify, which has its own test in
 		// `browser/core/element-legacy`.
 		const id = 'lgcv123'
 		const { viewer } = await opened({
@@ -443,7 +443,7 @@ describe('Engine settings pass-through', () => {
 			settings: {},
 			data: {},
 		})
-		expect(viewer.el._engine._underzoomLevels).toBe(8)
+		expect(viewer.el._engine._underzoomLevels).toBe(1)
 		viewer.destroy()
 	})
 })

@@ -50,14 +50,14 @@ describe('pre-v5 vs v5+ bundles', () => {
 		viewer.destroy()
 	})
 
-	it('sets extra underzoom levels for a version <= 3.1', async () => {
+	it('disables underzoom levels for a version <= 3.1', async () => {
 		const viewer = mountViewer()
 		const bundle = legacyBundle()
 		bundle.info.version = '3.1'
 		await viewer.open(bundle)
 		await waitForLoaded(viewer)
-		// engine #addCanvas: version <= 3.1 needs the extra underzoom levels
-		expect(viewer.el._engine._underzoomLevels).toBe(8)
+		// engine #addCanvas: version <= 3.1 pyramids have no extra underzoom levels
+		expect(viewer.el._engine._underzoomLevels).toBe(1)
 		viewer.destroy()
 	})
 

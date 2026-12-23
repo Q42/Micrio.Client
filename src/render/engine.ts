@@ -508,7 +508,7 @@ export class Engine {
 		// Both of these are engine-level, so they are set for *every* canvas rather than only
 		// when a bundle opts in: otherwise one v3.x (or `skipBaseLevels`) image downgrades the
 		// level of detail of every image opened afterwards in the same element.
-		this._underzoomLevels = i.version && Number.parseFloat(i.version) <= 3.1 ? 8 : 4
+		this._underzoomLevels = i.version && Number.parseFloat(i.version) <= 3.1 ? 1 : 4
 		this._minLevelSize = settings?.minLevelSize ?? 0
 
 		if (i.is360) {
